@@ -49,20 +49,14 @@ func (h *Handler) getFullByRfc(logData []Data, rfc string) error {
 	return nil
 }
 
-// add missing 0 to have the same length for all timestamps
+// normalize the fractional part to exactly 6 digits (pad with 0, truncate extra)
 func fixTimestamp(timestamp string) string {
-	if 27-len(timestamp) == 0 {
-		return timestamp
+	base, frac, _ := strings.Cut(strings.TrimSuffix(timestamp, "Z"), ".")
+	if len(frac) > 6 {
+		frac = frac[:6]
 	}
-	splitVal := strings.Split(timestamp, ".")
-	millis := ""
-	if len(splitVal) == 2 {
-		millis = strings.Split(splitVal[1], "Z")[0]
-	}
-	for len(millis) < 6 {
-		millis += "0"
-	}
-	return fmt.Sprintf("%s.%sZ", splitVal[0], millis)
+	frac += strings.Repeat("0", 6-len(frac))
+	return fmt.Sprintf("%s.%sZ", base, frac)
 }
 
 func rfc3164TimeFormat(timestamp string) string {
