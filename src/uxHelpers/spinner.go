@@ -160,8 +160,6 @@ func CheckZeropsProcess(
 					return nil
 				case enum.ProcessStatusEnumRollbacking:
 					fallthrough
-				case enum.ProcessStatusEnumCanceling:
-					fallthrough
 				case enum.ProcessStatusEnumFailed:
 					fallthrough
 				case enum.ProcessStatusEnumCanceled:

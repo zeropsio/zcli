@@ -100,7 +100,16 @@ func PostProject(
 	if err != nil {
 		return entity.Project{}, err
 	}
-	return projectFromApiOutput(project), nil
+	description, _ := project.Description.Get()
+
+	return entity.Project{
+		Id:          project.Id,
+		Name:        project.Name,
+		Mode:        project.Mode,
+		OrgId:       project.ClientId,
+		Description: description,
+		Status:      project.Status,
+	}, nil
 }
 
 func projectFromApiOutputWithOrg(org entity.Org, project output.Project) entity.Project {
