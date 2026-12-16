@@ -2,7 +2,7 @@ module github.com/zeropsio/zcli
 
 go 1.26
 
-require github.com/zeropsio/zerops-go v1.0.24
+require github.com/zeropsio/zerops-go v1.0.31
 
 require (
 	github.com/charmbracelet/bubbles v0.20.0
