@@ -2,8 +2,6 @@ package uxHelpers
 
 import (
 	"context"
-	"fmt"
-	"io"
 
 	"github.com/pkg/errors"
 	"github.com/zeropsio/zcli/src/entity"
@@ -11,6 +9,7 @@ import (
 	"github.com/zeropsio/zcli/src/gn"
 	"github.com/zeropsio/zcli/src/i18n"
 	"github.com/zeropsio/zcli/src/optional"
+	"github.com/zeropsio/zcli/src/printer"
 	"github.com/zeropsio/zcli/src/uxBlock"
 	"github.com/zeropsio/zcli/src/uxBlock/models/selector"
 	"github.com/zeropsio/zcli/src/uxBlock/models/table"
@@ -73,7 +72,7 @@ func PrintServiceSelector(
 func PrintServiceList(
 	ctx context.Context,
 	restApiClient *zeropsRestApiClient.Handler,
-	out io.Writer,
+	out printer.Printer,
 	project entity.Project,
 ) error {
 	services, err := repository.GetNonSystemServicesByProject(ctx, restApiClient, project)
@@ -83,10 +82,7 @@ func PrintServiceList(
 
 	header, body := createServiceTableRows(services, false)
 
-	t := table.Render(body, table.WithHeader(header))
-
-	_, err = fmt.Fprintln(out, t)
-	return err
+	return printer.PrintList(out, services, header, body)
 }
 
 func createServiceTableRows(projects []entity.Service, createNewService bool) (*table.Row, *table.Body) {
