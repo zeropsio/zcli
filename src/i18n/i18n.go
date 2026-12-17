@@ -264,6 +264,8 @@ const (
 	LogShowBuildFlag      = "LogShowBuildFlag"
 	LogFormatFlag         = "LogFormatFlag"
 	LogFormatTemplateFlag = "LogFormatTemplateFlag"
+	FormatFlag            = "FormatFlag"
+	FormatInvalid         = "FormatInvalid"
 	ConfirmFlag           = "ConfirmFlag"
 	ServiceIdFlag         = "ServiceIdFlag"
 	ProjectIdFlag         = "ProjectIdFlag"
