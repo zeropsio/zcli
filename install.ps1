@@ -20,17 +20,25 @@ $BinDir = if ($ZcliInstall) {
 $ZcliExe = "$BinDir\zcli.exe"
 $Target = 'win-x64'
 
-$DownloadUrl = if (!$Version) {
-  "https://github.com/zeropsio/zcli/releases/latest/download/zcli-${Target}.exe"
+$DownloadPath = if (!$Version) {
+  "releases/latest/download/zcli-${Target}.exe"
 } else {
-  "https://github.com/zeropsio/zcli/releases/download/${Version}/zcli-${Target}.exe"
+  "releases/download/${Version}/zcli-${Target}.exe"
 }
 
 if (!(Test-Path $BinDir)) {
   New-Item $BinDir -ItemType Directory | Out-Null
 }
 
-curl.exe -Lo $ZcliExe $DownloadUrl
+# get.zerops.io mirrors the releases under GitHub's paths. GitHub is asked when get has not got the file
+# (releases before v1.0.47) or does not answer.
+curl.exe --fail --connect-timeout 10 -Lo $ZcliExe "https://get.zerops.io/zcli/${DownloadPath}"
+if ($LASTEXITCODE -ne 0) {
+  curl.exe --fail -Lo $ZcliExe "https://github.com/zeropsio/zcli/${DownloadPath}"
+  if ($LASTEXITCODE -ne 0) {
+    throw "zCLI could not be downloaded (${DownloadPath})"
+  }
+}
 
 $User = [System.EnvironmentVariableTarget]::User
 $Path = [System.Environment]::GetEnvironmentVariable('Path', $User)
