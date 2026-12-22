@@ -28,9 +28,11 @@ const (
 	defaultDownloadTimeout = 2 * time.Minute
 	// get.zerops.io mirrors the releases of v1.0.47 and newer. GitHub is asked
 	// when the mirror does not answer or does not hold the release.
-	defaultReleasesURL     = "https://get.zerops.io/zcli/releases/download/%s/%s"
-	fallbackReleasesURL    = "https://github.com/zeropsio/zcli/releases/download/%s/%s"
-	defaultReleasesListURL = "https://api.github.com/repos/zeropsio/zcli/releases?per_page=100"
+	defaultReleasesURL  = "https://get.zerops.io/zcli/releases/download/%s/%s"
+	fallbackReleasesURL = "https://github.com/zeropsio/zcli/releases/download/%s/%s"
+	// The mirror answers GitHub's own path and format for the list.
+	defaultReleasesListURL  = "https://get.zerops.io/repos/zeropsio/zcli/releases?per_page=100"
+	fallbackReleasesListURL = "https://api.github.com/repos/zeropsio/zcli/releases?per_page=100"
 	// firstSelfUpgradableTag is the earliest release whose assets include a
 	// checksums.txt. Older tags can't be fetched/verified by Apply, so the
 	// upgrade command refuses them and points users at install.sh instead.
@@ -53,6 +55,8 @@ type Upgrader struct {
 	// fallbackURL is tried when releasesURL fails. Empty means no fallback.
 	fallbackURL     string
 	releasesListURL string
+	// fallbackListURL is tried when releasesListURL fails. Empty means no fallback.
+	fallbackListURL string
 	downloadTimeout time.Duration
 }
 
@@ -74,9 +78,9 @@ func NewUpgrader() Upgrader {
 	if u := os.Getenv(constants.ReleasesURLEnvVar); u != "" {
 		releasesURL, fallbackURL = u, ""
 	}
-	releasesListURL := defaultReleasesListURL
+	releasesListURL, fallbackListURL := defaultReleasesListURL, fallbackReleasesListURL
 	if u := os.Getenv(constants.ReleasesListURLEnvVar); u != "" {
-		releasesListURL = u
+		releasesListURL, fallbackListURL = u, ""
 	}
 	return Upgrader{
 		current:         current,
@@ -85,6 +89,7 @@ func NewUpgrader() Upgrader {
 		releasesURL:     releasesURL,
 		fallbackURL:     fallbackURL,
 		releasesListURL: releasesListURL,
+		fallbackListURL: fallbackListURL,
 		downloadTimeout: defaultDownloadTimeout,
 	}
 }
@@ -100,27 +105,18 @@ type Release struct {
 	Prerelease     bool
 }
 
-// AvailableReleases pulls the release list from GitHub (or the configured
-// override). Drafts and non-semver tags are always dropped; prereleases
+// AvailableReleases pulls the release list from the mirror and, when it can't
+// give one, from GitHub (or from the configured override alone). Drafts and non-semver tags are always dropped; prereleases
 // (either flagged by GitHub or carrying a semver prerelease component like
 // `-rc.1`) are dropped unless includePrerelease is set. Order follows the
 // API's response (newest first as of writing).
 func (u Upgrader) AvailableReleases(ctx context.Context, includePrerelease bool) ([]Release, error) {
-	client := httpClient.New(ctx, httpClient.Config{HttpTimeout: 10 * time.Second})
-	resp, err := client.Get(ctx, u.releasesListURL)
+	entries, err := fetchReleasesList(ctx, u.releasesListURL)
+	if err != nil && u.fallbackListURL != "" {
+		entries, err = fetchReleasesList(ctx, u.fallbackListURL)
+	}
 	if err != nil {
-		return nil, errors.Wrap(err, "fetch releases list")
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, errors.Errorf("fetch releases list: status %d", resp.StatusCode)
-	}
-	var entries []struct {
-		TagName    string `json:"tag_name"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
-	}
-	if err := json.Unmarshal(resp.Body, &entries); err != nil {
-		return nil, errors.Wrap(err, "decode releases list")
+		return nil, err
 	}
 	out := make([]Release, 0, len(entries))
 	for _, e := range entries {
@@ -138,6 +134,28 @@ func (u Upgrader) AvailableReleases(ctx context.Context, includePrerelease bool)
 		})
 	}
 	return out, nil
+}
+
+type releasesListEntry struct {
+	TagName    string `json:"tag_name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+}
+
+func fetchReleasesList(ctx context.Context, url string) ([]releasesListEntry, error) {
+	client := httpClient.New(ctx, httpClient.Config{HttpTimeout: 10 * time.Second})
+	resp, err := client.Get(ctx, url)
+	if err != nil {
+		return nil, errors.Wrap(err, "fetch releases list")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.Errorf("fetch releases list: status %d", resp.StatusCode)
+	}
+	var entries []releasesListEntry
+	if err := json.Unmarshal(resp.Body, &entries); err != nil {
+		return nil, errors.Wrap(err, "decode releases list")
+	}
+	return entries, nil
 }
 
 // LatestTag returns the latest known release tag.
