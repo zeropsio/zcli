@@ -26,19 +26,19 @@ import (
 const (
 	checksumsName          = "checksums.txt"
 	defaultDownloadTimeout = 2 * time.Minute
-	// get.zerops.io mirrors the releases of v1.0.47 and newer. GitHub is asked
-	// when the mirror does not answer or does not hold the release.
+	// get.zerops.io mirrors the releases since v1.0.47. GitHub is the fallback
+	// for older releases and for outages of the mirror.
 	defaultReleasesURL  = "https://get.zerops.io/zcli/releases/download/%s/%s"
 	fallbackReleasesURL = "https://github.com/zeropsio/zcli/releases/download/%s/%s"
-	// The mirror answers GitHub's own path and format for the list.
+	// The mirror uses the same path and JSON format as the GitHub API.
 	defaultReleasesListURL  = "https://get.zerops.io/repos/zeropsio/zcli/releases?per_page=100"
 	fallbackReleasesListURL = "https://api.github.com/repos/zeropsio/zcli/releases?per_page=100"
 	// firstSelfUpgradableTag is the earliest release whose assets include a
 	// checksums.txt. Older tags can't be fetched/verified by Apply, so the
 	// upgrade command refuses them and points users at install.sh instead.
 	firstSelfUpgradableTag = "v1.1.0"
-	// mirrorAnswerTimeout bounds the small requests to the mirror, so that an
-	// unreachable one leaves the download its time on GitHub.
+	// mirrorAnswerTimeout limits the small requests to the mirror. If the mirror
+	// is down, most of downloadTimeout remains for the download from GitHub.
 	mirrorAnswerTimeout = 10 * time.Second
 )
 
@@ -52,10 +52,10 @@ type Upgrader struct {
 	channel     string
 	apply       func(io.Reader, selfupdate.Options) error
 	releasesURL string
-	// fallbackURL is tried when releasesURL fails. Empty means no fallback.
+	// fallbackURL is used if a request to releasesURL fails. Empty means no fallback.
 	fallbackURL     string
 	releasesListURL string
-	// fallbackListURL is tried when releasesListURL fails. Empty means no fallback.
+	// fallbackListURL is used if a request to releasesListURL fails. Empty means no fallback.
 	fallbackListURL string
 	downloadTimeout time.Duration
 }
@@ -65,7 +65,7 @@ type Upgrader struct {
 // when set - tests in other packages use that to inject without poking
 // package state, mirroring how VersionApiUrlEnvVar overrides the API URL.
 // releasesURL has the same kind of env override (ReleasesURLEnvVar) so the
-// cmd integration tests can point it at httptest; an override has no fallback.
+// cmd integration tests can point it at httptest. An override disables the fallback.
 // The channel is read straight from the ldflag-stamped `channel` var; no
 // env override since the only callers that need to vary it are same-package
 // tests that construct an Upgrader literal directly.
@@ -105,10 +105,11 @@ type Release struct {
 	Prerelease     bool
 }
 
-// AvailableReleases pulls the release list from the mirror and, when it can't
-// give one, from GitHub (or from the configured override alone). Drafts and non-semver tags are always dropped; prereleases
-// (either flagged by GitHub or carrying a semver prerelease component like
-// `-rc.1`) are dropped unless includePrerelease is set. Order follows the
+// AvailableReleases fetches the release list from the mirror, or from GitHub if
+// the mirror request fails. If ReleasesListURLEnvVar is set, only that URL is used.
+// Drafts and non-semver tags are always dropped; prereleases (either flagged by
+// GitHub or carrying a semver prerelease component like `-rc.1`) are dropped
+// unless includePrerelease is set. Order follows the
 // API's response (newest first as of writing).
 func (u Upgrader) AvailableReleases(ctx context.Context, includePrerelease bool) ([]Release, error) {
 	entries, err := fetchReleasesList(ctx, u.releasesListURL)
@@ -285,8 +286,8 @@ func (u Upgrader) fetchLatest(ctx context.Context, noCache bool) (*apiResponse, 
 	return resp, nil
 }
 
-// verifyTagExists checks that tag can be downloaded from the mirror or, when
-// the mirror doesn't have it, from the fallback, whose answer is final.
+// verifyTagExists checks that the platform binary of tag exists on the mirror,
+// or on the fallback if the mirror check fails.
 func (u Upgrader) verifyTagExists(ctx context.Context, tag string) error {
 	if u.fallbackURL != "" {
 		mirrorCtx, cancel := context.WithTimeout(ctx, mirrorAnswerTimeout)
@@ -299,7 +300,7 @@ func (u Upgrader) verifyTagExists(ctx context.Context, tag string) error {
 	return verifyAssetExists(ctx, fmt.Sprintf(u.releasesURL, tag, assetName()), tag)
 }
 
-// verifyAssetExists HEADs url, the platform binary of tag. A 404 means the
+// verifyAssetExists HEADs url, which is the platform binary of tag. A 404 means the
 // release doesn't exist; any other non-success status is surfaced as a
 // lookup error so the user can retry. Uses net/http directly because the
 // repo's httpClient wrapper has no HEAD and would otherwise pull the whole
@@ -359,8 +360,8 @@ func (u Upgrader) Apply(ctx context.Context, plan Plan) error {
 	return nil
 }
 
-// download returns the platform binary of tag and its expected sha256, both
-// from the mirror or, when it can't give them, both from the fallback.
+// download returns the platform binary of tag and its expected sha256. If either
+// file fails to download from the mirror, both are downloaded from the fallback.
 func (u Upgrader) download(ctx context.Context, tag string) (checksum, binary []byte, err error) {
 	if u.fallbackURL == "" {
 		return u.downloadFrom(ctx, u.releasesURL, tag, 0)
@@ -373,7 +374,7 @@ func (u Upgrader) download(ctx context.Context, tag string) (checksum, binary []
 }
 
 // downloadFrom fetches checksums.txt and the platform binary of tag from
-// releasesURL. A non-zero answerTimeout bounds the checksums.txt request.
+// releasesURL. A non-zero answerTimeout limits the checksums.txt request.
 func (u Upgrader) downloadFrom(ctx context.Context, releasesURL, tag string, answerTimeout time.Duration) (checksum, binary []byte, err error) {
 	checksumsCtx := ctx
 	if answerTimeout > 0 {
