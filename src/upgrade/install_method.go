@@ -46,7 +46,7 @@ func (m InstallMethod) Hint() string {
 	case InstallBrew:
 		return "Update via Homebrew: brew upgrade zcli"
 	case InstallDeb:
-		return "Update by installing the latest .deb from https://github.com/zeropsio/zcli/releases"
+		return "Update by installing the latest .deb from https://get.zerops.io/zcli/releases/latest"
 	default:
 		return "Run: zcli upgrade"
 	}

@@ -1,6 +1,8 @@
 package upgrade
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
@@ -33,6 +35,31 @@ func TestIsUpdateAvailable(t *testing.T) {
 			assert.Equalf(t, tc.want, isUpdateAvailable(tc.current, tc.latest), "isUpdateAvailable(%q, %q)", tc.current, tc.latest)
 		})
 	}
+}
+
+func TestFetchFromMirror(t *testing.T) {
+	mirror := func(t *testing.T, handler http.HandlerFunc) string {
+		t.Helper()
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+
+	t.Run("tag and download url come from the redirect", func(t *testing.T) {
+		resp, err := fetchFromMirror(t.Context(), mirror(t, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/zcli/releases/tag/v1.2.0", http.StatusFound)
+		}))
+		require.NoError(t, err)
+		assert.Equal(t, "v1.2.0", resp.TagName)
+		assert.Equal(t, "https://get.zerops.io/zcli/releases/download/v1.2.0/"+assetName(), resp.Assets[0].BrowserDownloadUrl)
+	})
+
+	t.Run("an answer that names no release is an error", func(t *testing.T) {
+		_, err := fetchFromMirror(t.Context(), mirror(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		assert.Error(t, err)
+	})
 }
 
 func TestMismatchWarning(t *testing.T) {
