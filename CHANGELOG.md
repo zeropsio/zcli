@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.1.5] - 2026-12-22
+
+### Changed
+- install scripts, `zcli upgrade` and its version check use `get.zerops.io` first and fall back to GitHub when it doesn't answer
+
+### Fixed
+- an install or upgrade started right after a release no longer fails while the release files are still being uploaded
+
 ## [v1.1.4] - 2026-11-22
 
 ### Changed
