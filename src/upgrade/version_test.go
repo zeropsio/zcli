@@ -54,7 +54,7 @@ func TestFetchFromMirror(t *testing.T) {
 		assert.Equal(t, "https://get.zerops.io/zcli/releases/download/v1.2.0/"+assetName(), resp.Assets[0].BrowserDownloadUrl)
 	})
 
-	t.Run("an answer that names no release is an error", func(t *testing.T) {
+	t.Run("response without a redirect returns an error", func(t *testing.T) {
 		_, err := fetchFromMirror(t.Context(), mirror(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}))

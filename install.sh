@@ -35,8 +35,7 @@ if [ ! -d "$bin_dir" ]; then
   fi
 fi
 
-# get.zerops.io mirrors the releases under GitHub's paths. GitHub is asked when get has not got the file
-# (releases before v1.0.47) or does not answer.
+# get.zerops.io mirrors the releases since v1.0.47. GitHub is the fallback for older releases and for outages.
 curl --fail --location --connect-timeout 10 --progress-bar --output "$bin_path" "https://get.zerops.io/zcli/$zcli_path" ||
   curl --fail --location --progress-bar --output "$bin_path" "https://github.com/zeropsio/zcli/$zcli_path"
 chmod +x "$bin_path"

@@ -30,13 +30,12 @@ if (!(Test-Path $BinDir)) {
   New-Item $BinDir -ItemType Directory | Out-Null
 }
 
-# get.zerops.io mirrors the releases under GitHub's paths. GitHub is asked when get has not got the file
-# (releases before v1.0.47) or does not answer.
+# get.zerops.io mirrors the releases since v1.0.47. GitHub is the fallback for older releases and for outages.
 curl.exe --fail --connect-timeout 10 -Lo $ZcliExe "https://get.zerops.io/zcli/${DownloadPath}"
 if ($LASTEXITCODE -ne 0) {
   curl.exe --fail -Lo $ZcliExe "https://github.com/zeropsio/zcli/${DownloadPath}"
   if ($LASTEXITCODE -ne 0) {
-    throw "zCLI could not be downloaded (${DownloadPath})"
+    throw "Failed to download zCLI (${DownloadPath})"
   }
 }
 

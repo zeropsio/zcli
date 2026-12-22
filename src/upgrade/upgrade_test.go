@@ -198,8 +198,7 @@ func TestUpgradeBinaryNotFound(t *testing.T) {
 }
 
 func TestUpgradeFallsBack(t *testing.T) {
-	// Each mirror fails at another point. The upgrade then takes both files
-	// from the fallback, never one from each.
+	// If the mirror fails at any point, both files must come from the fallback.
 	cases := map[string]http.HandlerFunc{
 		"release not on the mirror": http.NotFound,
 		"binary fails on the mirror": func(w http.ResponseWriter, r *http.Request) {
@@ -306,8 +305,8 @@ func TestAvailableReleasesFallback(t *testing.T) {
 	github := list(http.StatusOK, `[{"tag_name":"v2.0.0"}]`)
 
 	for name, mirror := range map[string]string{
-		"mirror has no list yet":        list(http.StatusServiceUnavailable, "no list yet"),
-		"mirror answers something else": list(http.StatusOK, "<html>"),
+		"mirror returns an error":     list(http.StatusServiceUnavailable, "unavailable"),
+		"mirror returns invalid JSON": list(http.StatusOK, "<html>"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := Upgrader{releasesListURL: mirror, fallbackListURL: github}
@@ -317,7 +316,7 @@ func TestAvailableReleasesFallback(t *testing.T) {
 		})
 	}
 
-	t.Run("mirror's list is the one shown", func(t *testing.T) {
+	t.Run("mirror list is used", func(t *testing.T) {
 		u := Upgrader{releasesListURL: list(http.StatusOK, `[{"tag_name":"v3.0.0"}]`), fallbackListURL: github}
 		releases, err := u.AvailableReleases(t.Context(), false)
 		require.NoError(t, err)
