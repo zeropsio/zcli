@@ -7,14 +7,22 @@ on:
     types:
       - released
       - prereleased
+  # Publishes an existing release to npm without rebuilding it, for a release run that cannot be re-run.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the GitHub release to publish to npm, such as v1.2.3
+        required: true
+        type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.release.tag_name }}
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.tag }}
   cancel-in-progress: false
 
 jobs:
   goreleaser:
     name: build & upload artifacts
+    if: github.event_name == 'release'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     permissions:
@@ -39,7 +47,8 @@ jobs:
 
   publish-npm:
     needs: goreleaser
-    if: github.event.action == 'released' || github.event.action == 'prereleased'
+    # A manual run skips goreleaser, and a skipped need otherwise skips this job too.
+    if: ${{ !cancelled() && (needs.goreleaser.result == 'success' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: npm
@@ -47,12 +56,11 @@ jobs:
       contents: read
       id-token: write
     env:
-      VERSION: ${{ github.event.release.tag_name }}
-      # Full releases go to the default `latest` tag; pre-releases go to `next` so
-      # `npm i @zerops/zcli` is unaffected and they install via `@zerops/zcli@next`.
-      NPM_TAG: ${{ github.event.action == 'prereleased' && 'next' || 'latest' }}
+      VERSION: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.VERSION }}
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -63,8 +71,19 @@ jobs:
 
       # The git tag carries a leading "v" (e.g. v1.2.3); npm package versions must be
       # plain semver. Keep the tag for the GitHub download, strip the "v" for package.json.
-      - name: Resolve npm version
-        run: echo "NPM_VERSION=${VERSION#v}" >> "$GITHUB_ENV"
+      # Full releases go to the default `latest` tag; pre-releases go to `next` so
+      # `npm i @zerops/zcli` is unaffected and they install via `@zerops/zcli@next`.
+      - name: Resolve npm version and tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "NPM_VERSION=${VERSION#v}" >> "$GITHUB_ENV"
+          prerelease="$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)"
+          if [ "$prerelease" = true ]; then
+            echo "NPM_TAG=next" >> "$GITHUB_ENV"
+          else
+            echo "NPM_TAG=latest" >> "$GITHUB_ENV"
+          fi
 
       # npm must ship the channel=npm binaries (so `zcli upgrade` defers to npm instead
       # of self-updating), not the channel=manual raw binaries. Those live inside the
@@ -140,7 +159,7 @@ jobs:
   # incompatibility, exec-bit loss) surfaces immediately instead of in user reports.
   smoke-test:
     needs: publish-npm
-    if: github.event.action == 'released' || github.event.action == 'prereleased'
+    if: ${{ !cancelled() && needs.publish-npm.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -160,7 +179,7 @@ jobs:
           - os: windows-latest # win x64
             manager: npm
     env:
-      VERSION: ${{ github.event.release.tag_name }}
+      VERSION: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - uses: actions/setup-node@v6
         with:
