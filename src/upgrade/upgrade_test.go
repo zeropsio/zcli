@@ -293,3 +293,34 @@ func TestAvailableReleases(t *testing.T) {
 		}, releases)
 	})
 }
+
+func TestAvailableReleasesFallback(t *testing.T) {
+	list := func(status int, body string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = fmt.Fprint(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	github := list(http.StatusOK, `[{"tag_name":"v2.0.0"}]`)
+
+	for name, mirror := range map[string]string{
+		"mirror has no list yet":        list(http.StatusServiceUnavailable, "no list yet"),
+		"mirror answers something else": list(http.StatusOK, "<html>"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := Upgrader{releasesListURL: mirror, fallbackListURL: github}
+			releases, err := u.AvailableReleases(t.Context(), false)
+			require.NoError(t, err)
+			assert.Equal(t, []Release{{Tag: "v2.0.0", SelfUpgradable: true}}, releases)
+		})
+	}
+
+	t.Run("mirror's list is the one shown", func(t *testing.T) {
+		u := Upgrader{releasesListURL: list(http.StatusOK, `[{"tag_name":"v3.0.0"}]`), fallbackListURL: github}
+		releases, err := u.AvailableReleases(t.Context(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []Release{{Tag: "v3.0.0", SelfUpgradable: true}}, releases)
+	})
+}
