@@ -41,7 +41,7 @@ jobs:
     needs: goreleaser
     if: github.event.action == 'released' || github.event.action == 'prereleased'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     environment: npm
     permissions:
       contents: read
@@ -107,26 +107,24 @@ jobs:
               echo "$name@$NPM_VERSION already published, skipping"
               continue
             fi
-            npm publish "$dir" --access=public --tag "$NPM_TAG"
+            # npm falls back to a browser login and waits for it when the trusted publisher is refused.
+            timeout 180 npm publish "$dir" --access=public --tag "$NPM_TAG"
           done
 
+      # The registry lists a version a few minutes after npm publish returns.
       - name: Verify all platform packages are published
         run: |
+          deadline=$((SECONDS + 600))
           for dir in "$GITHUB_WORKSPACE"/dist-npm/*/; do
             name="$(node -p "require('$dir/package.json').name")"
-            ok=0
-            for i in $(seq 1 12); do
-              if npm view "$name@$NPM_VERSION" version >/dev/null 2>&1; then
-                ok=1
-                break
+            until npm view "$name@$NPM_VERSION" version >/dev/null 2>&1; do
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "::error::$name@$NPM_VERSION is not on the registry; refusing to publish the main package"
+                exit 1
               fi
               echo "waiting for $name@$NPM_VERSION to be resolvable..."
-              sleep 5
+              sleep 10
             done
-            if [ "$ok" -ne 1 ]; then
-              echo "::error::$name@$NPM_VERSION is not on the registry; refusing to publish the main package"
-              exit 1
-            fi
           done
           echo "all platform packages present at $NPM_VERSION"
 
@@ -135,7 +133,7 @@ jobs:
         run: |
           cd tools/npm
           node -e 'const fs = require("fs"); fs.writeFileSync("package.json", fs.readFileSync("package.json", "utf8").replaceAll("v0.0.0-zerops", process.env.NPM_VERSION))'
-          npm publish --access=public --ignore-scripts --tag "$NPM_TAG"
+          timeout 180 npm publish --access=public --ignore-scripts --tag "$NPM_TAG"
 
   # Install the just-published package across OS/arch + package managers and run the
   # binary, so a broken release (missing platform package, os/cpu mismatch, Bun
