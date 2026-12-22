@@ -26,12 +26,18 @@ import (
 const (
 	checksumsName          = "checksums.txt"
 	defaultDownloadTimeout = 2 * time.Minute
-	defaultReleasesURL     = "https://github.com/zeropsio/zcli/releases/download/%s/%s"
+	// get.zerops.io mirrors the releases of v1.0.47 and newer. GitHub is asked
+	// when the mirror does not answer or does not hold the release.
+	defaultReleasesURL     = "https://get.zerops.io/zcli/releases/download/%s/%s"
+	fallbackReleasesURL    = "https://github.com/zeropsio/zcli/releases/download/%s/%s"
 	defaultReleasesListURL = "https://api.github.com/repos/zeropsio/zcli/releases?per_page=100"
 	// firstSelfUpgradableTag is the earliest release whose assets include a
 	// checksums.txt. Older tags can't be fetched/verified by Apply, so the
 	// upgrade command refuses them and points users at install.sh instead.
 	firstSelfUpgradableTag = "v1.1.0"
+	// mirrorAnswerTimeout bounds the small requests to the mirror, so that an
+	// unreachable one leaves the download its time on GitHub.
+	mirrorAnswerTimeout = 10 * time.Second
 )
 
 // Upgrader bundles the per-binary state and dependencies the upgrade flow
@@ -40,10 +46,12 @@ const (
 // path via NewUpgrader. Tests construct their own with stubs (httptest URL,
 // recording apply func, custom current) instead of mutating package globals.
 type Upgrader struct {
-	current         string
-	channel         string
-	apply           func(io.Reader, selfupdate.Options) error
-	releasesURL     string
+	current     string
+	channel     string
+	apply       func(io.Reader, selfupdate.Options) error
+	releasesURL string
+	// fallbackURL is tried when releasesURL fails. Empty means no fallback.
+	fallbackURL     string
 	releasesListURL string
 	downloadTimeout time.Duration
 }
@@ -53,7 +61,7 @@ type Upgrader struct {
 // when set - tests in other packages use that to inject without poking
 // package state, mirroring how VersionApiUrlEnvVar overrides the API URL.
 // releasesURL has the same kind of env override (ReleasesURLEnvVar) so the
-// cmd integration tests can point it at httptest.
+// cmd integration tests can point it at httptest; an override has no fallback.
 // The channel is read straight from the ldflag-stamped `channel` var; no
 // env override since the only callers that need to vary it are same-package
 // tests that construct an Upgrader literal directly.
@@ -62,9 +70,9 @@ func NewUpgrader() Upgrader {
 	if v := os.Getenv(constants.VersionEnvVar); v != "" {
 		current = v
 	}
-	releasesURL := defaultReleasesURL
+	releasesURL, fallbackURL := defaultReleasesURL, fallbackReleasesURL
 	if u := os.Getenv(constants.ReleasesURLEnvVar); u != "" {
-		releasesURL = u
+		releasesURL, fallbackURL = u, ""
 	}
 	releasesListURL := defaultReleasesListURL
 	if u := os.Getenv(constants.ReleasesListURLEnvVar); u != "" {
@@ -75,6 +83,7 @@ func NewUpgrader() Upgrader {
 		channel:         channel,
 		apply:           selfupdate.Apply,
 		releasesURL:     releasesURL,
+		fallbackURL:     fallbackURL,
 		releasesListURL: releasesListURL,
 		downloadTimeout: defaultDownloadTimeout,
 	}
@@ -183,7 +192,7 @@ func (p Plan) Target() string  { return p.target }
 // its automatic use in Plan.RequireSelfUpgradable below.
 func InstallScriptHint(tag string) string {
 	return fmt.Sprintf(
-		"%s predates self-upgrade support (added in %s). Install older releases via install.sh:\n  curl -fsSL https://raw.githubusercontent.com/zeropsio/zcli/main/install.sh | sh -s -- %s",
+		"%s predates self-upgrade support (added in %s). Install older releases via install.sh:\n  curl -fsSL https://zerops.io/zcli/install.sh | sh -s -- %s",
 		tag, firstSelfUpgradableTag, tag,
 	)
 }
@@ -223,8 +232,8 @@ func (p Plan) NeedsUpgrade() bool {
 }
 
 // PlanUpgrade resolves the upgrade target. When the user pinned a version
-// (opts.TargetVersion != ""), it's verified against GitHub via a HEAD on
-// the platform binary URL so typos surface up front instead of mid-Apply.
+// (opts.TargetVersion != ""), it's verified via a HEAD on the platform
+// binary URL so typos surface up front instead of mid-Apply.
 // Verification is skipped when u.releasesURL is empty (same-package tests
 // construct bare Upgrader literals and don't exercise this path).
 func (u Upgrader) PlanUpgrade(ctx context.Context, opts Options) (Plan, error) {
@@ -258,13 +267,26 @@ func (u Upgrader) fetchLatest(ctx context.Context, noCache bool) (*apiResponse, 
 	return resp, nil
 }
 
-// verifyTagExists HEADs the platform binary URL for tag. A 404 means the
+// verifyTagExists checks that tag can be downloaded from the mirror or, when
+// the mirror doesn't have it, from the fallback, whose answer is final.
+func (u Upgrader) verifyTagExists(ctx context.Context, tag string) error {
+	if u.fallbackURL != "" {
+		mirrorCtx, cancel := context.WithTimeout(ctx, mirrorAnswerTimeout)
+		defer cancel()
+		if err := verifyAssetExists(mirrorCtx, fmt.Sprintf(u.releasesURL, tag, assetName()), tag); err == nil {
+			return nil
+		}
+		return verifyAssetExists(ctx, fmt.Sprintf(u.fallbackURL, tag, assetName()), tag)
+	}
+	return verifyAssetExists(ctx, fmt.Sprintf(u.releasesURL, tag, assetName()), tag)
+}
+
+// verifyAssetExists HEADs url, the platform binary of tag. A 404 means the
 // release doesn't exist; any other non-success status is surfaced as a
 // lookup error so the user can retry. Uses net/http directly because the
 // repo's httpClient wrapper has no HEAD and would otherwise pull the whole
 // ~30MB binary down just to check existence.
-func (u Upgrader) verifyTagExists(ctx context.Context, tag string) error {
-	url := u.assetUrl(tag, assetName())
+func verifyAssetExists(ctx context.Context, url, tag string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
 	if err != nil {
 		return errors.Wrapf(err, "verify release %s", tag)
@@ -296,25 +318,15 @@ func (u Upgrader) RequireSelfUpdatable() error {
 // Apply downloads the target binary, verifies its sha256 against the
 // release's checksums.txt, and atomically swaps the running binary.
 func (u Upgrader) Apply(ctx context.Context, plan Plan) error {
-	asset := assetName()
 	if u.downloadTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, u.downloadTimeout)
 		defer cancel()
 	}
 
-	checksumsBody, err := u.httpGet(ctx, u.assetUrl(plan.target, checksumsName))
-	if err != nil {
-		return errors.Wrap(err, "fetch checksums.txt")
-	}
-	expected, err := parseChecksum(string(checksumsBody), asset)
+	expected, binary, err := u.download(ctx, plan.target)
 	if err != nil {
 		return err
-	}
-
-	binary, err := u.httpGet(ctx, u.assetUrl(plan.target, asset))
-	if err != nil {
-		return errors.Wrap(err, "download binary")
 	}
 
 	if err := u.apply(bytes.NewReader(binary), selfupdate.Options{
@@ -329,8 +341,42 @@ func (u Upgrader) Apply(ctx context.Context, plan Plan) error {
 	return nil
 }
 
-func (u Upgrader) assetUrl(tag, asset string) string {
-	return fmt.Sprintf(u.releasesURL, tag, asset)
+// download returns the platform binary of tag and its expected sha256, both
+// from the mirror or, when it can't give them, both from the fallback.
+func (u Upgrader) download(ctx context.Context, tag string) (checksum, binary []byte, err error) {
+	if u.fallbackURL == "" {
+		return u.downloadFrom(ctx, u.releasesURL, tag, 0)
+	}
+	checksum, binary, err = u.downloadFrom(ctx, u.releasesURL, tag, mirrorAnswerTimeout)
+	if err == nil {
+		return checksum, binary, nil
+	}
+	return u.downloadFrom(ctx, u.fallbackURL, tag, 0)
+}
+
+// downloadFrom fetches checksums.txt and the platform binary of tag from
+// releasesURL. A non-zero answerTimeout bounds the checksums.txt request.
+func (u Upgrader) downloadFrom(ctx context.Context, releasesURL, tag string, answerTimeout time.Duration) (checksum, binary []byte, err error) {
+	checksumsCtx := ctx
+	if answerTimeout > 0 {
+		var cancel context.CancelFunc
+		checksumsCtx, cancel = context.WithTimeout(ctx, answerTimeout)
+		defer cancel()
+	}
+	asset := assetName()
+	checksumsBody, err := u.httpGet(checksumsCtx, fmt.Sprintf(releasesURL, tag, checksumsName))
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "fetch checksums.txt")
+	}
+	checksum, err = parseChecksum(string(checksumsBody), asset)
+	if err != nil {
+		return nil, nil, err
+	}
+	binary, err = u.httpGet(ctx, fmt.Sprintf(releasesURL, tag, asset))
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "download binary")
+	}
+	return checksum, binary, nil
 }
 
 // assetName returns the release asset filename for the current platform.

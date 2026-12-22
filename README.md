@@ -95,7 +95,7 @@ Currently, the zCLI is distributed for Linux (x86 & x64 architecture), macOS (x6
 
 
 > [!TIP]
-> To download the zCLI directly, locate the binary for your OS in the [latest release](https://github.com/zeropsio/zcli/releases/latest/) on GitHub.
+> To download the zCLI directly, locate the binary for your OS in the [latest release](https://get.zerops.io/zcli/releases/latest).
 
 
 <br/>

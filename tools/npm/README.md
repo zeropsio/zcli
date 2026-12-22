@@ -43,7 +43,7 @@ npm i -g @zerops/zcli
 
 Check out more installation ways at [zeropsio/zcli](https://github.com/zeropsio/zcli).
 
-> To download the zCLI directly, use the [latest release](https://github.com/zeropsio/zcli/releases/latest/) on GitHub.
+> To download the zCLI directly, use the [latest release](https://get.zerops.io/zcli/releases/latest).
 
 ## Requirements
 

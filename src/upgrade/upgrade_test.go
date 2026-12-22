@@ -197,6 +197,45 @@ func TestUpgradeBinaryNotFound(t *testing.T) {
 	assert.Contains(t, err.Error(), "download binary")
 }
 
+func TestUpgradeFallsBack(t *testing.T) {
+	// Each mirror fails at another point. The upgrade then takes both files
+	// from the fallback, never one from each.
+	cases := map[string]http.HandlerFunc{
+		"release not on the mirror": http.NotFound,
+		"binary fails on the mirror": func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/"+checksumsName) {
+				fmt.Fprintf(w, "%064d  %s\n", 0, assetName())
+				return
+			}
+			http.Error(w, "boom", http.StatusBadGateway)
+		},
+	}
+	for name, mirror := range cases {
+		t.Run(name, func(t *testing.T) {
+			fix := newUpgradeFixture(t, nil)
+			srv := httptest.NewServer(mirror)
+			t.Cleanup(srv.Close)
+			fix.upgrader.fallbackURL = fix.upgrader.releasesURL
+			fix.upgrader.releasesURL = srv.URL + "/%s/%s"
+
+			plan, err := fix.upgrader.PlanUpgrade(t.Context(), Options{TargetVersion: "v1.2.0"})
+			require.NoError(t, err)
+			require.NoError(t, fix.upgrader.Apply(t.Context(), plan))
+			assert.Equal(t, fix.binary, fix.applied, "applied binary")
+			assert.Equal(t, fix.checksum[:], fix.applyOpt.Checksum, "checksum of the fallback")
+		})
+	}
+}
+
+func TestPlanUpgradeUnknownTag(t *testing.T) {
+	fix := newUpgradeFixture(t, http.NotFound)
+	fix.upgrader.fallbackURL = fix.upgrader.releasesURL
+
+	_, err := fix.upgrader.PlanUpgrade(t.Context(), Options{TargetVersion: "v9.9.9"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "v9.9.9 does not exist")
+}
+
 func TestUpgradeApplyError(t *testing.T) {
 	fix := newUpgradeFixture(t, nil)
 	fix.applyErr = fmt.Errorf("permission denied: cannot replace binary")

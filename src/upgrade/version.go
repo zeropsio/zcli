@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
 	"runtime"
 	"time"
 
@@ -17,7 +18,12 @@ import (
 	"github.com/zeropsio/zcli/src/printer"
 )
 
-const defaultApiUrl = "https://api.app-prg1.zerops.io/api/rest/public/zcli/version"
+const (
+	defaultApiUrl = "https://api.app-prg1.zerops.io/api/rest/public/zcli/version"
+	// latestReleaseURL redirects to the page of the latest release the mirror
+	// serves. It names a new release only once all its files can be downloaded.
+	latestReleaseURL = "https://get.zerops.io/zcli/releases/latest"
+)
 
 // apiURL returns the version API endpoint, honoring an env override so tests
 // (and mirrors) can point it elsewhere without rebuilding.
@@ -146,7 +152,47 @@ func fetch(ctx context.Context) (*apiResponse, error) {
 	return resp, nil
 }
 
+// fetchFromNetwork asks the mirror for the latest release and, when it doesn't
+// answer, the version API. An overridden API URL is the only one asked.
 func fetchFromNetwork(ctx context.Context) (*apiResponse, error) {
+	if os.Getenv(constants.VersionApiUrlEnvVar) == "" {
+		if resp, err := fetchFromMirror(ctx, latestReleaseURL); err == nil {
+			return resp, nil
+		}
+	}
+	return fetchFromApi(ctx)
+}
+
+// fetchFromMirror reads the latest tag from the redirect url answers with
+// (.../releases/tag/<tag>), as GitHub's own releases/latest does.
+func fetchFromMirror(ctx context.Context, url string) (*apiResponse, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return nil, errors.Wrapf(err, "latest release request to %s failed", url)
+	}
+	client := &http.Client{
+		Timeout:       time.Second * 5,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, errors.Wrapf(err, "latest release request to %s failed", url)
+	}
+	defer resp.Body.Close()
+	tag := path.Base(resp.Header.Get("Location"))
+	if !semver.IsValid(tag) {
+		return nil, errors.Errorf("%s named no release (status %d)", url, resp.StatusCode)
+	}
+	return &apiResponse{
+		TagName: tag,
+		Assets: []apiAsset{{
+			Name:               assetName(),
+			BrowserDownloadUrl: fmt.Sprintf(defaultReleasesURL, tag, assetName()),
+		}},
+	}, nil
+}
+
+func fetchFromApi(ctx context.Context) (*apiResponse, error) {
 	url := apiURL()
 	client := httpClient.New(ctx, httpClient.Config{HttpTimeout: time.Second * 5})
 	resp, err := client.Get(ctx, url)
