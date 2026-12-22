@@ -11,9 +11,9 @@ case $(uname -sm) in
 esac
 
 if [ $# -eq 0 ]; then
-  zcli_uri="https://github.com/zeropsio/zcli/releases/latest/download/zcli-${target}"
+  zcli_path="releases/latest/download/zcli-${target}"
 else
-  zcli_uri="https://github.com/zeropsio/zcli/releases/download/${1}/zcli-${target}"
+  zcli_path="releases/download/${1}/zcli-${target}"
 fi
 
 bin_dir="$HOME/.local/bin"
@@ -35,7 +35,10 @@ if [ ! -d "$bin_dir" ]; then
   fi
 fi
 
-curl --fail --location --progress-bar --output "$bin_path" "$zcli_uri"
+# get.zerops.io mirrors the releases under GitHub's paths. GitHub is asked when get has not got the file
+# (releases before v1.0.47) or does not answer.
+curl --fail --location --connect-timeout 10 --progress-bar --output "$bin_path" "https://get.zerops.io/zcli/$zcli_path" ||
+  curl --fail --location --progress-bar --output "$bin_path" "https://github.com/zeropsio/zcli/$zcli_path"
 chmod +x "$bin_path"
 
 echo
