@@ -23,6 +23,9 @@ import (
 // Only (simple) way I found to achieve this is to run Start-Process cmdlet with param '-Verb RunAS'
 // https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/start-process?view=powershell-7.4
 
+// EmptyDownLeavesDns is false, because Windows has no tunnels yet.
+const EmptyDownLeavesDns = false
+
 // TunnelsSupported is false, because names of several VPNs need an NRPT rule per project, which zcli does not add yet.
 const TunnelsSupported = false
 

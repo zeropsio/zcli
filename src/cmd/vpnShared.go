@@ -37,18 +37,28 @@ import (
 // vpnHost is what the VPN commands ask this computer directly, not through a program in PATH.
 // Tests pass their own, so that no test sees a VPN of the computer that runs it.
 type vpnHost struct {
-	interfaceNames func() ([]string, error)
-	interfaceAddrs func() ([]netip.Addr, error)
+	interfaceNames  func() ([]string, error)
+	interfaceAddrs  func() ([]netip.Addr, error)
+	askDnsServer    func(ctx context.Context, server netip.AddrPort, host string) error
+	lookupHost      func(ctx context.Context, host string) error
+	resolverProblem func(interfaceName string) wg.ResolverProblem
 }
 
 func newVpnHost() vpnHost {
 	return vpnHost{
 		interfaceNames: wg.InterfaceNames,
 		interfaceAddrs: nettools.InterfaceAddrs,
+		askDnsServer:   nettools.AskDnsServer,
+		lookupHost:     nettools.LookupHost,
+		resolverProblem: func(interfaceName string) wg.ResolverProblem {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			return wg.FindResolverProblem(ctx, interfaceName)
+		},
 	}
 }
 
-// zeropsUp reports whether the zerops VPN is up. It is the one that zcli vpn up connects.
+// zeropsUp reports whether the zerops VPN is up. It is the one that zcli vpn up connects without --multi.
 func (h vpnHost) zeropsUp() (bool, error) {
 	names, err := h.interfaceNames()
 	return slices.Contains(names, constants.WgInterfaceName), err
@@ -201,15 +211,27 @@ func wgQuickDown(ctx context.Context, filePath string, interfaceName string, che
 	if err := wg.CheckWgInstallation(checkInstallation, dnsSetup); err != nil {
 		return err
 	}
-	// create empty file if not exists, only thing wg-quick needs is a proper file name
+	if err := ensureConfigFile(filePath); err != nil {
+		return err
+	}
+	_, err := cmdRunner.Run(wg.DownCmd(ctx, filePath, interfaceName))
+	return wg.ExplainWgQuickError(err)
+}
+
+// ensureConfigFile creates an empty file if there is none, because wg-quick down needs only the name of a file.
+func ensureConfigFile(filePath string) error {
+	// A file that this user cannot read stays, because wg-quick reads it as root.
+	if _, err := os.Lstat(filePath); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(filePath), 0755); err != nil {
+		return err
+	}
 	f, err := file.Open(filePath, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-
-	_, err = cmdRunner.Run(wg.DownCmd(ctx, filePath, interfaceName))
-	return wg.ExplainWgQuickError(err)
+	return f.Close()
 }
 
 // isVpnUp repeats the check until it passes, six times at most.

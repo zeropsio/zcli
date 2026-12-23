@@ -7,15 +7,15 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/zeropsio/zcli/src/constants"
 	"github.com/zeropsio/zcli/src/gn"
 )
 
 type ParamsReader interface {
-	IsSet(key string) bool
-	HasSet(keys ...string) bool
-	AllSet(keys ...string) bool
+	IsSet(name string) bool
+	OnCommandLine(name string) bool
 
 	GetString(name string) string
 	GetStringSlice(name string) []string
@@ -28,6 +28,7 @@ var _ ParamsReader = (*Handler)(nil)
 
 type Handler struct {
 	viper                 *viper.Viper
+	flags                 *pflag.FlagSet
 	localZCliYamlFileName string
 }
 
@@ -70,16 +71,13 @@ func (h *Handler) GetLocalZCliYamlFileName() (string, bool) {
 }
 
 func (h *Handler) Bind(cmd *cobra.Command) {
-	_ = h.viper.BindPFlags(cmd.Flags())
+	h.flags = cmd.Flags()
+	_ = h.viper.BindPFlags(h.flags)
 }
 
-func (h *Handler) HasSet(flags ...string) bool {
-	for _, f := range flags {
-		if h.viper.IsSet(f) {
-			return true
-		}
-	}
-	return false
+// OnCommandLine reports whether the flag is typed on the command line, also with an empty value.
+func (h *Handler) OnCommandLine(name string) bool {
+	return h.flags != nil && h.flags.Changed(name)
 }
 
 func (h *Handler) AllSet(flags ...string) bool {

@@ -41,6 +41,7 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 		BoolFlag(vpnFlagSkipDnsSetup, false, "skip DNS configuration - you will need to use IP addresses to connect to services instead of domain names").
 		BoolFlag(vpnFlagSkipVpnTest, false, "skip VPN connectivity test after connection is established").
 		BoolFlag(vpnFlagSkipCheckInstallation, false, "skip WireGuard installation check").
+		BoolFlag(vpnFlagMulti, false, i18n.T(i18n.VpnMultiFlag)).
 		HelpFlag(i18n.T(i18n.CmdHelpVpnUp)).
 		LoggedUserRunFunc(func(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData) error {
 			dnsSetup := !cmdData.Params.GetBool(vpnFlagSkipDnsSetup)
@@ -51,6 +52,14 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 			project, err := cmdData.Project.Expect("project is null")
 			if err != nil {
 				return err
+			}
+
+			// Only a typed --multi counts. From a config file it would give scripts the short names of another project.
+			if cmdData.Params.OnCommandLine(vpnFlagMulti) && cmdData.Params.GetBool(vpnFlagMulti) {
+				if cmdData.Params.OnCommandLine(vpnFlagAutoDisconnect) && cmdData.Params.GetBool(vpnFlagAutoDisconnect) {
+					return errors.New(i18n.T(i18n.VpnMultiAndAutoDisconnect))
+				}
+				return h.tunnelUp(ctx, cmdData, project)
 			}
 
 			vpnActive, err := h.zeropsUp()
@@ -64,12 +73,16 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 						return err
 					}
 				}
-				if answer == vpnAnswerStay {
+				switch answer {
+				case vpnAnswerConnectBoth:
+					return h.tunnelUp(ctx, cmdData, project)
+				case vpnAnswerDisconnect:
+					if err := disconnectVpn(ctx, uxBlocks, dnsSetup, checkInstallation); err != nil {
+						return err
+					}
+				default:
 					cmdData.UxBlocks.PrintInfoText("VPN is still connected")
 					return nil
-				}
-				if err := disconnectVpn(ctx, uxBlocks, dnsSetup, checkInstallation); err != nil {
-					return err
 				}
 			}
 
@@ -116,6 +129,11 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 					uxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnUp)))
 				} else {
 					uxBlocks.PrintWarning(styles.WarningLine(i18n.T(i18n.VpnPingFailed)))
+					// The routes of the project's tunnel are longer, so a broken tunnel also breaks the zerops VPN.
+					up, _ := h.upTunnels()
+					if t, ok := findTunnel(up, project.Id.Native()); ok {
+						uxBlocks.PrintWarning(styles.WarningLine(i18n.T(i18n.VpnTunnelTakesTraffic, tunnelLabel(t), t.Name)))
+					}
 				}
 			}
 
@@ -127,21 +145,38 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 const (
 	vpnAnswerStay = iota
 	vpnAnswerDisconnect
+	vpnAnswerConnectBoth
 )
 
 // askAboutActiveVpn asks what to do with the connected zerops VPN before the project is connected.
 func (h vpnHost) askAboutActiveVpn(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData, project entity.Project) (int, error) {
 	active := h.zeropsVpnNamed(ctx, cmdData)
-	activeName := active.projectName()
+	activeName, name := active.projectName(), project.Name.Native()
 
-	question := i18n.T(i18n.VpnActivePrompt, activeName, project.Name.Native())
+	question := i18n.T(i18n.VpnActivePrompt, activeName, name)
+	answers := []string{"NO", "YES"}
 	noTerminal := i18n.T(i18n.VpnActiveNoTerminal, activeName)
-	if active.ProjectId == project.Id {
+	switch {
+	case active.ProjectId == project.Id:
 		question = i18n.T(i18n.VpnActiveSamePrompt, activeName)
 		noTerminal = i18n.T(i18n.VpnActiveSameNoTerminal, activeName)
+	case h.tunnelWorks(ctx, project):
+		question = i18n.T(i18n.VpnActiveNextPrompt, activeName, name, activeName, name)
+		noTerminal = i18n.T(i18n.VpnActiveNextNoTerminal, name, activeName, name)
+	case wg.TunnelsSupported:
+		answers = append(answers, i18n.T(i18n.VpnActiveConnectBoth))
+		noTerminal = i18n.T(i18n.VpnActiveNoTerminalMulti, activeName, name)
 	}
+
 	if !terminal.IsTerminal() {
 		return vpnAnswerStay, errors.New(noTerminal)
 	}
-	return uxHelpers.ChoicePrompt(ctx, question, []string{"NO", "YES"})
+	return uxHelpers.ChoicePrompt(ctx, question, answers)
+}
+
+// tunnelWorks reports whether the project's tunnel is up and works.
+func (h vpnHost) tunnelWorks(ctx context.Context, project entity.Project) bool {
+	up, _ := h.upTunnels()
+	t, ok := findTunnel(up, project.Id.Native())
+	return ok && t.ProjectId != "" && h.works(ctx, t) == nil
 }

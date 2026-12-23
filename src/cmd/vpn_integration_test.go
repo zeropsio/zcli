@@ -329,7 +329,7 @@ func TestVpnUp_NamesTheConnectedProject(t *testing.T) {
 	same := f.Run("vpn", "up", "--project-id", vpnProjectID)
 
 	assert.Equal(t, 1, other.ExitCode)
-	assert.Contains(t, other.Stderr, "VPN of vpn-project-1 is active, and there is no terminal to ask about it. Add --auto-disconnect")
+	assert.Contains(t, other.Stderr, "VPN of vpn-project-1 is active, and there is no terminal to ask about it. Add --multi to connect vpn-project-2 next to it")
 	assert.Equal(t, 1, same.ExitCode)
 	assert.Contains(t, same.Stderr, "VPN of vpn-project-1 is already active. To connect it again, add --auto-disconnect.")
 }

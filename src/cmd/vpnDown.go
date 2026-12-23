@@ -3,6 +3,8 @@ package cmd
 import (
 	"context"
 
+	"github.com/pkg/errors"
+
 	"github.com/zeropsio/zcli/src/cmdBuilder"
 	"github.com/zeropsio/zcli/src/constants"
 	"github.com/zeropsio/zcli/src/i18n"
@@ -10,17 +12,47 @@ import (
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
 )
 
-func vpnDownCmd() *cmdBuilder.Cmd {
+const vpnFlagAll = "all"
+
+func vpnDownCmd(h vpnHost) *cmdBuilder.Cmd {
 	return cmdBuilder.NewCmd().
 		Use("down").
 		Short(i18n.T(i18n.CmdDescVpnDown)).
 		HelpFlag(i18n.T(i18n.CmdHelpVpnDown)).
+		Arg(vpnTunnelArgName, cmdBuilder.OptionalArg(), cmdBuilder.OptionalArgLabel(i18n.T(i18n.VpnTunnelArg))).
 		BoolFlag(vpnFlagSkipDnsSetup, false, "skip DNS configuration - you will need to use IP addresses to connect to services instead of domain names").
 		BoolFlag(vpnFlagSkipCheckInstallation, false, "skip WireGuard installation check").
-		LoggedUserRunFunc(func(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData) error {
+		BoolFlag(vpnFlagAll, false, i18n.T(i18n.VpnDownAllFlag)).
+		// It runs without a sign-in, because the logout of an older zcli leaves tunnels up.
+		GuestRunFunc(func(ctx context.Context, cmdData *cmdBuilder.GuestCmdData) error {
 			checkInstallation := !cmdData.Params.GetBool(vpnFlagSkipCheckInstallation)
 			dnsSetup := !cmdData.Params.GetBool(vpnFlagSkipDnsSetup)
-			return disconnectVpn(ctx, cmdData.UxBlocks, dnsSetup, checkInstallation)
+			target, hasTarget := cmdData.Args[vpnTunnelArgName]
+			all := cmdData.Params.GetBool(vpnFlagAll)
+
+			switch {
+			case all && hasTarget:
+				return errors.New(i18n.T(i18n.VpnDownTargetAndAll))
+			case all:
+				return h.disconnectAll(ctx, cmdData.UxBlocks, dnsSetup, checkInstallation)
+			// An empty ID in a script would otherwise match the zerops VPN of an unknown project.
+			case hasTarget && target[0] == "":
+				return errors.New(i18n.T(i18n.VpnDownEmptyTarget))
+			case hasTarget:
+				return h.disconnectTarget(ctx, cmdData, target[0], dnsSetup, checkInstallation)
+			}
+			zeropsUp, err := h.zeropsUp()
+			tunnels, _ := h.upTunnels()
+			if err == nil && !zeropsUp && len(tunnels) > 0 {
+				return errors.New(i18n.T(i18n.VpnDownOnlyTunnels, tunnelList(tunnels), tunnels[0].Name))
+			}
+			if err := disconnectVpn(ctx, cmdData.UxBlocks, dnsSetup, checkInstallation); err != nil {
+				return err
+			}
+			if len(tunnels) > 0 {
+				cmdData.UxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.VpnDownOthersStay, tunnelList(tunnels))))
+			}
+			return nil
 		})
 }
 

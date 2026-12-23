@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -10,12 +12,15 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/zeropsio/zcli/src/constants"
+	"github.com/zeropsio/zcli/src/wg"
 )
 
-// fakeWireGuard puts fake wg-quick, resolvectl and ping first in PATH, and its host lists what the fake wg-quick started.
+// fakeWireGuard puts fake wg-quick, resolvectl, ping and sudo first in PATH. Its host lists the interfaces that the fake wg-quick started and answers for their DNS servers.
 // No test may reach the real wg-quick, because it would take down the VPN of the developer running the tests.
 type fakeWireGuard struct {
 	t *testing.T
+	// ReverseNames are the names that the DNS servers of the projects give addresses.
+	ReverseNames map[netip.Addr]string
 	// ConfigPath is the config file of the zerops VPN.
 	ConfigPath string
 	stateDir   string
@@ -27,13 +32,21 @@ echo "wg-quick $*" >> "$FAKE_WG_LOG"
 name=$(basename "$2" .conf)
 case "$1" in
 up)
+	if [ -e "$FAKE_WG_STATE/../up-fails" ]; then
+		echo "wg-quick: the up failed" >&2
+		exit 1
+	fi
 	if [ -e "$FAKE_WG_STATE/$name" ]; then
 		echo "wg-quick: '$name' already exists" >&2
 		exit 1
 	fi
-	: > "$FAKE_WG_STATE/$name"
+	cp "$2" "$FAKE_WG_STATE/$name"
 	;;
 down)
+	if [ -e "$FAKE_WG_STATE/../down-fails" ]; then
+		echo "sudo: a password is required" >&2
+		exit 1
+	fi
 	if [ ! -e "$FAKE_WG_STATE/$name" ]; then
 		echo "wg-quick: '$name' is not a WireGuard interface" >&2
 		exit 1
@@ -45,6 +58,17 @@ esac
 
 const fakeLoggedCommand = `#!/bin/sh
 echo "$(basename "$0") $*" >> "$FAKE_WG_LOG"
+[ ! -e "$FAKE_WG_STATE/../$(basename "$0")-fails" ]
+`
+
+// fakeSudo answers sudo -n true without a note, because zcli asks it before every wg-quick.
+// zcli runs only the cleanup of a dead tunnel through sudo, so the fake removes the interface named by the last argument.
+const fakeSudo = `#!/bin/sh
+[ "$*" = "-n true" ] && exit 0
+echo "sudo $*" >> "$FAKE_WG_LOG"
+[ -e "$FAKE_WG_STATE/../sudo-fails" ] && exit 1
+for last; do :; done
+rm -f "$FAKE_WG_STATE/$last" "$FAKE_WG_STATE/../dead-$last"
 `
 
 func newFakeWireGuard(t *testing.T, dir string) *fakeWireGuard {
@@ -63,6 +87,7 @@ func newFakeWireGuard(t *testing.T, dir string) *fakeWireGuard {
 		"wg-quick":   fakeWgQuick,
 		"resolvectl": fakeLoggedCommand,
 		"ping":       fakeLoggedCommand,
+		"sudo":       fakeSudo,
 	}
 	for name, script := range scripts {
 		require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755))
@@ -71,28 +96,25 @@ func newFakeWireGuard(t *testing.T, dir string) *fakeWireGuard {
 	t.Setenv("FAKE_WG_STATE", w.stateDir)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(constants.CliWgConfigPathEnvVar, w.ConfigPath)
-
 	return w
 }
 
-// host lists the interfaces that the fake wg-quick started, and their addresses.
+// host lists the interfaces that the fake wg-quick started and their addresses, and answers for the DNS servers of their projects.
 func (w *fakeWireGuard) host() vpnHost {
 	return vpnHost{
-		interfaceNames: w.up,
-		interfaceAddrs: w.addrs,
+		interfaceNames:  w.up,
+		interfaceAddrs:  w.addrs,
+		askDnsServer:    w.askDnsServer,
+		lookupHost:      w.lookupHost,
+		resolverProblem: func(string) wg.ResolverProblem { return wg.ResolverUnknown },
 	}
 }
 
-// addrs lists the addresses of the interfaces that are up, from their config files.
+// addrs lists the addresses of the interfaces that are up and alive. Like a real interface, each keeps the addresses of the config it was started with.
 func (w *fakeWireGuard) addrs() ([]netip.Addr, error) {
 	var addrs []netip.Addr
-	for _, name := range w.Up() {
-		path := filepath.Join(filepath.Dir(w.ConfigPath), name+".conf")
-		b, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		for line := range strings.Lines(string(b)) {
+	for _, config := range w.upConfigs(w.deadMarker) {
+		for line := range strings.Lines(config) {
 			value, ok := strings.CutPrefix(line, "Address = ")
 			if !ok {
 				continue
@@ -105,6 +127,93 @@ func (w *fakeWireGuard) addrs() ([]netip.Addr, error) {
 		}
 	}
 	return addrs, nil
+}
+
+// Kill makes a tunnel dead: its name stays, its addresses go, as when its process dies on macOS.
+func (w *fakeWireGuard) Kill(name string) {
+	w.t.Helper()
+	require.NoError(w.t, os.WriteFile(w.deadMarker(name), nil, 0o600))
+}
+
+func (w *fakeWireGuard) deadMarker(name string) string {
+	return filepath.Join(w.stateDir, "..", "dead-"+name)
+}
+
+func (w *fakeWireGuard) askDnsServer(_ context.Context, server netip.AddrPort, host string) error {
+	for _, config := range w.upTunnelConfigs() {
+		if strings.Contains(config, `"domain":"`+strings.TrimPrefix(host, "core.")+`","dnsServer":"`+server.Addr().String()+`"`) {
+			return nil
+		}
+	}
+	return errors.New("no answer")
+}
+
+// NoNames makes the system find no names, although the DNS servers of the projects answer.
+func (w *fakeWireGuard) NoNames() {
+	w.t.Helper()
+	require.NoError(w.t, os.WriteFile(filepath.Join(w.stateDir, "..", "no-names"), nil, 0o600))
+}
+
+func (w *fakeWireGuard) lookupHost(_ context.Context, host string) error {
+	if _, err := os.Stat(filepath.Join(w.stateDir, "..", "no-names")); err == nil {
+		return errors.New("no such host")
+	}
+	for _, config := range w.upTunnelConfigs() {
+		if strings.Contains(config, `"domain":"`+strings.TrimPrefix(host, "core.")+`"`) {
+			return nil
+		}
+	}
+	return errors.New("no such host")
+}
+
+// upTunnelConfigs are the configs that the tunnels that answer were started with.
+func (w *fakeWireGuard) upTunnelConfigs() []string {
+	return w.upConfigs(w.silenceMarker)
+}
+
+// upConfigs are the configs of the interfaces that are up, as wg-quick read them at up, without those that skip marks.
+func (w *fakeWireGuard) upConfigs(skip func(name string) string) []string {
+	var configs []string
+	for _, name := range w.Up() {
+		if _, err := os.Stat(skip(name)); err == nil {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(w.stateDir, name)); err == nil {
+			configs = append(configs, string(b))
+		}
+	}
+	return configs
+}
+
+// TunnelPath is the config file of an interface, of the zerops VPN too.
+func (w *fakeWireGuard) TunnelPath(name string) string {
+	return filepath.Join(filepath.Dir(w.ConfigPath), name+".conf")
+}
+
+// Silence makes a tunnel stop answering, as if its key had been removed at Zerops.
+func (w *fakeWireGuard) Silence(name string) {
+	w.t.Helper()
+	require.NoError(w.t, os.WriteFile(w.silenceMarker(name), nil, 0o600))
+}
+
+func (w *fakeWireGuard) silenceMarker(name string) string {
+	return filepath.Join(w.stateDir, "..", "silent-"+name)
+}
+
+// FailDown makes every wg-quick down fail, as when sudo gets no password.
+func (w *fakeWireGuard) FailDown() {
+	w.t.Helper()
+	require.NoError(w.t, os.WriteFile(filepath.Join(w.stateDir, "..", "down-fails"), nil, 0o600))
+}
+
+func (w *fakeWireGuard) FailUp() {
+	w.t.Helper()
+	require.NoError(w.t, os.WriteFile(filepath.Join(w.stateDir, "..", "up-fails"), nil, 0o600))
+}
+
+func (w *fakeWireGuard) FailPing() {
+	w.t.Helper()
+	require.NoError(w.t, os.WriteFile(filepath.Join(w.stateDir, "..", "ping-fails"), nil, 0o600))
 }
 
 // requireShell skips a test that runs the fake wg-quick, which is a shell script.
