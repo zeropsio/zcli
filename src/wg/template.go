@@ -2,62 +2,33 @@ package wg
 
 import (
 	"io"
-	"net/netip"
 	"runtime"
-	"strings"
 	"text/template"
-	"unicode"
 
 	"github.com/pkg/errors"
 	"github.com/zeropsio/zerops-go/dto/output"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// GenerateConfig writes the config of the zerops VPN for the system zcli runs on.
+// GenerateConfig writes the config of the zerops VPN for the system that zcli runs on.
 func GenerateConfig(f io.Writer, privateKey wgtypes.Key, vpnSettings output.ProjectVpnItem, mtu int, dnsSetup bool) error {
 	return generateConfig(f, runtime.GOOS, privateKey, vpnSettings, mtu, dnsSetup)
 }
 
 func generateConfig(f io.Writer, goos string, privateKey wgtypes.Key, vpnSettings output.ProjectVpnItem, mtu int, dnsSetup bool) error {
-	vpnTmpl, ok := vpnTemplates[goos]
-	if !ok {
-		return errors.Errorf("unsupported operating system %s", goos)
-	}
-	if err := checkSettings(vpnSettings); err != nil {
-		return err
-	}
 	data, err := defaultTemplateData(privateKey, vpnSettings, mtu, dnsSetup)
 	if err != nil {
 		return err
 	}
-
-	return template.Must(template.New("wg template").Parse(vpnTmpl)).Execute(f, data)
+	return executeTemplate(f, goos, data)
 }
 
-// checkSettings refuses a value from the API that is not what the config expects there.
-// Each line of the config can be a command that wg-quick runs as root, so a key or an endpoint must not hold a control character, and an address must be an address.
-func checkSettings(vpnSettings output.ProjectVpnItem) error {
-	texts := []struct{ name, value string }{
-		{name: "public key", value: string(vpnSettings.Project.PublicKey)},
-		{name: "endpoint", value: string(vpnSettings.Project.Ipv4.SharedEndpoint)},
+func executeTemplate(f io.Writer, goos string, data TemplateData) error {
+	vpnTmpl, ok := vpnTemplates[goos]
+	if !ok {
+		return errors.Errorf("unsupported operating system %s", goos)
 	}
-	for _, v := range texts {
-		if strings.ContainsFunc(v.value, unicode.IsControl) {
-			return errors.Errorf("the %s in the VPN settings of the project holds a control character: %q", v.name, v.value)
-		}
-	}
-	addresses := []struct{ name, value string }{
-		{name: "assigned IPv4 address", value: string(vpnSettings.Peer.Ipv4.AssignedIpAddress)},
-		{name: "assigned IPv6 address", value: string(vpnSettings.Peer.Ipv6.AssignedIpAddress)},
-		{name: "IPv4 gateway", value: string(vpnSettings.Project.Ipv4.Network.Gateway)},
-		{name: "IPv6 gateway", value: string(vpnSettings.Project.Ipv6.Network.Gateway)},
-	}
-	for _, a := range addresses {
-		if addr, err := netip.ParseAddr(a.value); a.value != "" && (err != nil || addr.Zone() != "") {
-			return errors.Errorf("the %s in the VPN settings of the project is not an address: %q", a.name, a.value)
-		}
-	}
-	return nil
+	return template.Must(template.New("wg template").Parse(vpnTmpl)).Execute(f, data)
 }
 
 // The templates of all systems are here without build tags, so that tests on any system check all of them.
@@ -68,67 +39,79 @@ var vpnTemplates = map[string]string{
 	"windows": windowsVpnTmpl,
 }
 
-const darwinVpnTmpl = `
+const darwinVpnTmpl = `{{.Header}}
 [Interface]
 PrivateKey = {{.PrivateKey}}
 MTU = {{.Mtu}}
 
 Address = {{if .AssignedIpv4Address}}{{.AssignedIpv4Address}}/32{{end}}, {{.AssignedIpv6Address}}/128
-{{if .DnsSetup -}}
+{{if and .DnsSetup .ShortNames -}}
 PostUp = mkdir -p /etc/resolver 
-PostUp = echo "nameserver {{.Ipv4NetworkGateway}}" > /etc/resolver/zerops 
-PostUp = echo "domain zerops" >> /etc/resolver/zerops
-PostUp = echo "search zerops" >> /etc/resolver/zerops
-PostDown = rm /etc/resolver/zerops 
+PostUp = echo "nameserver {{.DnsServer}}" > /etc/resolver/{{.Domain}} 
+PostUp = echo "domain {{.Domain}}" >> /etc/resolver/{{.Domain}}
+PostUp = echo "search {{.Domain}}" >> /etc/resolver/{{.Domain}}
+PostDown = rm /etc/resolver/{{.Domain}} 
+{{end -}}
+{{if and .DnsSetup .MatchDomain -}}
+PostUp = printf 'd.init\nd.add ServerAddresses * {{.DnsServer}}\nd.add SupplementalMatchDomains * {{.MatchDomain}}\nd.add SupplementalMatchDomainsNoSearch \043 1\nset State:/Network/Service/{{.Name}}/DNS\n' | scutil
+PostDown = printf 'remove State:/Network/Service/{{.Name}}/DNS\n' | scutil
+{{end -}}
+{{if and .AssignedIpv4Address (not .ShortNames) -}}
+PostUp = route -q -n delete -host {{.AssignedIpv4Address}} || true
 {{end}}
 
 [Peer]
 PublicKey = {{.PublicKey}}
 
-AllowedIPs = {{if .ProjectIpv4Network}}{{.ProjectIpv4Network}},{{end}} {{.ProjectIpv6Network}}, {{if .Ipv4Network}}{{.Ipv4Network}}, {{end}}{{.Ipv6Network}}
+AllowedIPs = {{if .ProjectIpv4Network}}{{.ProjectIpv4Network}},{{end}} {{.ProjectIpv6Network}}{{if .Ipv4Network}}, {{.Ipv4Network}}{{end}}{{if .Ipv6Network}}, {{.Ipv6Network}}{{end}}
 
 Endpoint = {{.ProjectIpv4SharedEndpoint}}
 
 PersistentKeepalive = 5
 `
 
-const linuxVpnTmpl = `
+const linuxVpnTmpl = `{{.Header}}
 [Interface]
 PrivateKey = {{.PrivateKey}}
 MTU = {{.Mtu}}
 
 Address = {{if .AssignedIpv4Address}}{{.AssignedIpv4Address}}/32{{end}}, {{.AssignedIpv6Address}}/128
-{{if .DnsSetup -}}
-PostUp = resolvectl dns %i {{.Ipv4NetworkGateway}}
-PostUp = resolvectl domain %i zerops
+{{if and .DnsSetup .ShortNames -}}
+PostUp = resolvectl dns %i {{.DnsServer}}
+PostUp = resolvectl domain %i {{.Domain}}{{if .MatchDomain}} '~{{.MatchDomain}}'{{end}}
+{{else if .DnsSetup -}}
+PostUp = resolvectl dnsovertls %i no || true
+PostUp = resolvectl dnssec %i no || true
+PostUp = resolvectl dns %i {{.DnsServer}} || true
+PostUp = resolvectl domain %i '~{{.MatchDomain}}' || true
 {{end}}
 [Peer]
 PublicKey = {{.PublicKey}}
 
-AllowedIPs = {{if .ProjectIpv4Network}}{{.ProjectIpv4Network}},{{end}} {{.ProjectIpv6Network}}, {{if .Ipv4Network}}{{.Ipv4Network}}, {{end}}{{.Ipv6Network}}
+AllowedIPs = {{if .ProjectIpv4Network}}{{.ProjectIpv4Network}},{{end}} {{.ProjectIpv6Network}}{{if .Ipv4Network}}, {{.Ipv4Network}}{{end}}{{if .Ipv6Network}}, {{.Ipv6Network}}{{end}}
 
 Endpoint = {{.ProjectIpv4SharedEndpoint}}
 
 PersistentKeepalive = 5
 `
 
-const windowsVpnTmpl = `
+const windowsVpnTmpl = `{{.Header}}
 [Interface]
 PrivateKey = {{.PrivateKey}}
 MTU = {{.Mtu}}
 
 Address = {{if .AssignedIpv4Address}}{{.AssignedIpv4Address}}/32{{end}}, {{.AssignedIpv6Address}}/128
 {{if .DnsSetup -}}
-DNS = {{.Ipv4NetworkGateway}}, zerops
+DNS = {{.DnsServer}}, {{.Domain}}
 ### Alternative DNS
-# PostUp = powershell -command "Add-DnsClientNrptRule -Namespace 'zerops' -NameServers '{{.Ipv4NetworkGateway}}'"
-# PostDown = powershell -command "Get-DnsClientNrptRule | Where { $_.Namespace -match '.*zerops' } | Remove-DnsClientNrptRule -force"
+# PostUp = powershell -command "Add-DnsClientNrptRule -Namespace '{{.Domain}}' -NameServers '{{.DnsServer}}'"
+# PostDown = powershell -command "Get-DnsClientNrptRule | Where { $_.Namespace -match '.*{{.Domain}}' } | Remove-DnsClientNrptRule -force"
 {{end}}
 
 [Peer]
 PublicKey = {{.PublicKey}}
 
-AllowedIPs = {{if .ProjectIpv4Network}}{{.ProjectIpv4Network}},{{end}} {{.ProjectIpv6Network}}, {{if .Ipv4Network}}{{.Ipv4Network}}, {{end}}{{.Ipv6Network}}
+AllowedIPs = {{if .ProjectIpv4Network}}{{.ProjectIpv4Network}},{{end}} {{.ProjectIpv6Network}}{{if .Ipv4Network}}, {{.Ipv4Network}}{{end}}{{if .Ipv6Network}}, {{.Ipv6Network}}{{end}}
 
 Endpoint = {{.ProjectIpv4SharedEndpoint}}
 

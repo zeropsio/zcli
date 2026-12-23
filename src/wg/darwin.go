@@ -4,6 +4,7 @@ package wg
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -15,6 +16,30 @@ import (
 )
 
 const wgRunDir = "/var/run/wireguard/"
+
+const TunnelsSupported = true
+
+// CleanupCmd removes what a dead tunnel leaves: its DNS entry and the file that names its interface. wg-quick refuses to take down a tunnel whose process died.
+// The socket of the interface stays, because another VPN may have the interface by now, and wireguard-go replaces a stale socket.
+func CleanupCmd(ctx context.Context, interfaceName string) *cmdRunner.ExecCmd {
+	const script = `printf 'remove State:/Network/Service/%s/DNS\n' "$1" | scutil && rm -f "/var/run/wireguard/$1.name"`
+	return asRoot(ctx, "sh", "-c", script, "zcli", interfaceName)
+}
+
+// CheckIpv6 accepts every computer, because a tunnel gets its IPv6 address also with IPv6 switched off.
+func CheckIpv6() error {
+	return nil
+}
+
+// FindResolverProblem knows no problem, because every program on macOS asks the same resolver.
+func FindResolverProblem(context.Context, string) ResolverProblem {
+	return ResolverUnknown
+}
+
+// InterfaceNetworks knows no networks, because the routes on macOS name a utunN interface, not the name that wg-quick gave it.
+func InterfaceNetworks(string) []netip.Prefix {
+	return nil
+}
 
 func CheckWgInstallation(checkInstallation, _ bool) error {
 	if !checkInstallation {

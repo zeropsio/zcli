@@ -281,6 +281,7 @@ at https://docs.zerops.io/references/cli for further details.`,
 	VpnWgQuickAppArmor: "Ubuntu's AppArmor profile blocks wg-quick. Run these two commands once, then try again:\n" +
 		"  sudo apt install apparmor-utils\n" +
 		"  sudo aa-complain wg-quick",
+	VpnIpv6Disabled: "IPv6 is off on this computer (%s is 1). Turn it on to connect a project next to another one.",
 
 	// flags description
 	RegionFlag:            "Choose one of Zerops regions. Use the \"zcli region list\" command to list all Zerops regions.",

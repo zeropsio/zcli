@@ -19,6 +19,7 @@ const (
 	ZeropsLogFile             = "zerops.log"
 	WgConfigFile              = "zerops.conf"
 	WgInterfaceName           = "zerops"
+	WgTunnelsLockFile         = WgInterfaceName + "-tunnels.lock"
 	CliDataFileName           = "cli.data"
 	VersionCacheFileName      = "version.cache"
 	CliZcliYamlBaseFileName   = ".zcli"

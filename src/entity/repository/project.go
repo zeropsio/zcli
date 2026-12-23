@@ -109,6 +109,7 @@ func PostProject(
 		OrgId:       project.ClientId,
 		Description: description,
 		Status:      project.Status,
+		PublicZone:  project.PublicZone,
 	}, nil
 }
 
@@ -128,5 +129,6 @@ func projectFromApiOutput(project output.Project) entity.Project {
 		OrgId:       project.ClientId,
 		Description: description,
 		Status:      project.Status,
+		PublicZone:  project.PublicZone,
 	}
 }

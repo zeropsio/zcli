@@ -21,3 +21,17 @@ func InterfaceAddrs() ([]netip.Addr, error) {
 	}
 	return out, nil
 }
+
+// LocalAddrFor returns the address of this computer that packets to dst leave from. It sends nothing, UDP only picks the route.
+func LocalAddrFor(dst netip.Addr) (netip.Addr, error) {
+	conn, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(dst, 53)))
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	defer conn.Close()
+	local, err := netip.ParseAddrPort(conn.LocalAddr().String())
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return local.Addr().Unmap(), nil
+}

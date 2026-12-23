@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +22,29 @@ import (
 // To install wireguard tunnel in windows wireguard.exe has to be run with elevated permissions.
 // Only (simple) way I found to achieve this is to run Start-Process cmdlet with param '-Verb RunAS'
 // https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/start-process?view=powershell-7.4
+
+// TunnelsSupported is false, because names of several VPNs need an NRPT rule per project, which zcli does not add yet.
+const TunnelsSupported = false
+
+// CleanupCmd returns nil, because Windows has no tunnels yet.
+func CleanupCmd(context.Context, string) *cmdRunner.ExecCmd {
+	return nil
+}
+
+// CheckIpv6 accepts every computer, because Windows has no tunnels yet.
+func CheckIpv6() error {
+	return nil
+}
+
+// FindResolverProblem knows no problem, because Windows has no tunnels yet.
+func FindResolverProblem(context.Context, string) ResolverProblem {
+	return ResolverUnknown
+}
+
+// InterfaceNetworks knows no networks, because Windows has no tunnels yet.
+func InterfaceNetworks(string) []netip.Prefix {
+	return nil
+}
 
 func CheckWgInstallation(checkInstallation, _ bool) error {
 	if !checkInstallation {

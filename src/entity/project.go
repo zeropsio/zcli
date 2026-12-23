@@ -15,6 +15,7 @@ type Project struct {
 	OrgName     types.String
 	Description types.Text
 	Status      enum.ProjectStatusEnum
+	PublicZone  types.String
 }
 
 var ProjectFields = entityTemplateFields[Project]()
