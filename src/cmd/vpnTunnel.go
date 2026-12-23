@@ -21,6 +21,8 @@ import (
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
 	"github.com/zeropsio/zcli/src/wg"
 	"github.com/zeropsio/zerops-go/dto/output"
+	"github.com/zeropsio/zerops-go/types/uuid"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 const (
@@ -202,10 +204,28 @@ func (h vpnHost) tunnelUp(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmd
 	if err != nil {
 		return err
 	}
+	// Zerops gives the network of a deleted project to a new one. The tunnel of the deleted project then has the same DNS server.
+	var staying, deleted []wg.Tunnel
+	for _, other := range tunnels {
+		if other.Up && other.Name != tunnel.Name && other.DnsServer == tunnel.DnsServer {
+			deleted = append(deleted, other)
+			continue
+		}
+		staying = append(staying, other)
+	}
+	others := h.otherVpns(cmdData.VpnKeys, staying, project.Id)
+	if err := checkNetwork(ctx, cmdData, project, vpnSettings, others, privateKey.PublicKey(), known.ProjectId == ""); err != nil {
+		return err
+	}
 	// A new key is saved as soon as Zerops holds it, so that the next vpn up needs no new approval.
 	// The file of a running tunnel is replaced only after the tunnel is down, because wg-quick down reads the file to know what to remove.
 	if !known.Up {
 		if err := h.saveTunnel(uxBlocks, tunnel, vpnSettings); err != nil {
+			return err
+		}
+	}
+	for _, other := range deleted {
+		if err := disconnectTunnel(ctx, uxBlocks, other, checkInstallation); err != nil {
 			return err
 		}
 	}
@@ -235,6 +255,7 @@ func (h vpnHost) tunnelUp(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmd
 	if reconnect {
 		uxBlocks.PrintWarning(styles.WarningLine(i18n.T(i18n.VpnTunnelReconnect, project.Name.Native())))
 	}
+	h.warnAboutCollisions(ctx, uxBlocks, tunnel, vpnSettings, others)
 
 	if cmdData.Params.GetBool(vpnFlagSkipVpnTest) {
 		h.printConnected(ctx, cmdData, tunnel, i18n.T(i18n.VpnTunnelNotChecked, tunnelLabel(tunnel)))
@@ -296,6 +317,151 @@ func (h vpnHost) whyNotWorking(t wg.Tunnel, vpnSettings output.ProjectVpnItem, e
 	case wg.ResolverUnknown:
 	}
 	return i18n.T(i18n.VpnTunnelNoNames, "core."+t.Domain, t.DnsServer)
+}
+
+// otherVpn is a VPN of this computer that stays up while a project connects.
+type otherVpn struct {
+	label string
+	// name is the name of the interface, which vpn down accepts.
+	name        string
+	projectName string
+	// domain is empty if zcli does not know the long names of the project.
+	domain    string
+	dnsServer netip.Addr
+	// networks are the IPv4 networks of the project's services.
+	networks []netip.Prefix
+}
+
+// otherVpns lists the zerops VPN and the tunnels that are up, without those of the project that connects.
+// A VPN without a config file in this user's directory is read from its interface.
+func (h vpnHost) otherVpns(keys map[uuid.ProjectId]entity.VpnKey, tunnels []wg.Tunnel, projectId uuid.ProjectId) []otherVpn {
+	var vpns []otherVpn
+	if active := h.zeropsVpn(keys); active.Up && active.ProjectId != projectId {
+		v := otherVpn{label: i18n.T(i18n.VpnOfProject, active.projectName()), name: constants.WgInterfaceName, projectName: active.projectName()}
+		if c, ok := h.zeropsVpnConfig(); ok {
+			v.dnsServer, v.networks = c.DnsServer, c.Networks
+		} else {
+			v.networks = h.interfaceNetworks(constants.WgInterfaceName)
+		}
+		vpns = append(vpns, v)
+	}
+	for _, t := range tunnels {
+		if !t.Up || t.Name == wg.TunnelName(projectId.Native()) {
+			continue
+		}
+		v := otherVpn{label: tunnelLabel(t), name: t.Name, projectName: t.ProjectName, domain: t.Domain, dnsServer: t.DnsServer, networks: t.Networks()}
+		if t.ProjectId == "" {
+			v.networks = h.interfaceNetworks(t.Name)
+		}
+		vpns = append(vpns, v)
+	}
+	return vpns
+}
+
+// zeropsVpnConfig reads the config of the zerops VPN if this computer holds an address from it.
+func (h vpnHost) zeropsVpnConfig() (wg.ZeropsVpnConfig, bool) {
+	dir, ok := constants.ExistingWgConfigDir()
+	if !ok {
+		return wg.ZeropsVpnConfig{}, false
+	}
+	c, err := wg.ReadZeropsVpnConfig(filepath.Join(dir, constants.WgConfigFile))
+	addrs, _ := h.interfaceAddrs()
+	return c, err == nil && slices.ContainsFunc(c.Addresses, func(a netip.Addr) bool { return slices.Contains(addrs, a) })
+}
+
+// checkNetwork refuses a project whose IPv4 network another VPN of this computer reaches already, because one project would then get the traffic of the other.
+// Only the answer for the key tells the network, so a key registered for this vpn up is removed again.
+func checkNetwork(
+	ctx context.Context,
+	cmdData *cmdBuilder.LoggedUserCmdData,
+	project entity.Project,
+	vpnSettings output.ProjectVpnItem,
+	others []otherVpn,
+	publicKey wgtypes.Key,
+	newKey bool,
+) error {
+	// A project without an IPv4 network shares none, because an invalid prefix overlaps nothing.
+	network, _ := netip.ParsePrefix(string(vpnSettings.Project.Ipv4.Network.Network))
+	for _, other := range others {
+		if !slices.ContainsFunc(other.networks, network.Overlaps) {
+			continue
+		}
+		if newKey {
+			if err := deleteProjectVpn(ctx, cmdData.RestApiClient, project.Id, publicKey); err != nil {
+				cmdData.UxBlocks.PrintWarning(styles.WarningLine(i18n.T(i18n.VpnNewKeyLeft, project.Name.Native(), err, publicKey, project.Id)))
+			}
+		}
+		return errors.New(i18n.T(i18n.VpnTunnelSameNetwork, network.Masked(), other.label, other.name))
+	}
+	return nil
+}
+
+// warnAboutCollisions warns about addresses of the project that this computer reaches somewhere else over IPv4.
+func (h vpnHost) warnAboutCollisions(ctx context.Context, uxBlocks uxBlock.UxBlocks, t wg.Tunnel, vpnSettings output.ProjectVpnItem, others []otherVpn) {
+	network, err := netip.ParsePrefix(string(vpnSettings.Project.Ipv4.Network.Network))
+	if err != nil {
+		return
+	}
+	own, _ := netip.ParseAddr(string(vpnSettings.Peer.Ipv4.AssignedIpAddress))
+	// Another network of this computer, an office or a home router, may lie in the project's network.
+	gateway, err := netip.ParseAddr(string(vpnSettings.Project.Ipv4.Network.Gateway))
+	if err == nil {
+		if local, err := h.localAddrFor(gateway); err == nil && local != own {
+			uxBlocks.PrintWarning(styles.WarningLine(i18n.T(i18n.VpnTunnelOtherNetwork, local, network.Masked(), t.ProjectName)))
+		}
+	}
+	connecting := otherVpn{projectName: t.ProjectName, domain: t.Domain, dnsServer: t.DnsServer, networks: []netip.Prefix{network.Masked()}}
+	h.warnAboutSharedAddresses(ctx, uxBlocks, connecting, own, others)
+}
+
+// warnAboutSharedAddresses warns about an IPv4 address that is a service of one connected project and an address of this computer in the VPN of another.
+// The address then leads to this computer. Only a name proves a service.
+func (h vpnHost) warnAboutSharedAddresses(ctx context.Context, uxBlocks uxBlock.UxBlocks, connecting otherVpn, own netip.Addr, others []otherVpn) {
+	inNetworks := func(v otherVpn, addr netip.Addr) bool {
+		return slices.ContainsFunc(v.networks, func(n netip.Prefix) bool { return n.Contains(addr) })
+	}
+	addrs, _ := h.interfaceAddrs()
+	for _, addr := range addrs {
+		if addr != own && inNetworks(connecting, addr) {
+			h.warnAboutSharedAddress(ctx, uxBlocks, addr, connecting)
+		}
+	}
+	for _, other := range others {
+		if inNetworks(other, own) {
+			h.warnAboutSharedAddress(ctx, uxBlocks, own, other)
+		}
+	}
+}
+
+// warnAboutSharedAddressesOf warns about the addresses that the zerops VPN of the project shares with the tunnels.
+func (h vpnHost) warnAboutSharedAddressesOf(ctx context.Context, uxBlocks uxBlock.UxBlocks, project entity.Project, vpnSettings output.ProjectVpnItem, others []otherVpn) {
+	network, err := netip.ParsePrefix(string(vpnSettings.Project.Ipv4.Network.Network))
+	if err != nil {
+		return
+	}
+	own, _ := netip.ParseAddr(string(vpnSettings.Peer.Ipv4.AssignedIpAddress))
+	dnsServer, _ := netip.ParseAddr(string(vpnSettings.Project.Ipv4.Network.Gateway))
+	domain, _ := wg.TunnelDomain(project.PublicZone.Native())
+	connecting := otherVpn{projectName: project.Name.Native(), domain: domain, dnsServer: dnsServer, networks: []netip.Prefix{network.Masked()}}
+	h.warnAboutSharedAddresses(ctx, uxBlocks, connecting, own, others)
+}
+
+func (h vpnHost) warnAboutSharedAddress(ctx context.Context, uxBlocks uxBlock.UxBlocks, addr netip.Addr, owner otherVpn) {
+	if !owner.dnsServer.IsValid() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	name, err := h.reverseName(ctx, netip.AddrPortFrom(owner.dnsServer, 53), addr)
+	if err != nil || name == "" {
+		return
+	}
+	// The DNS server answers a short name, which on this computer may lead to the project on the zerops VPN.
+	name = strings.TrimSuffix(name, ".")
+	if short, ok := strings.CutSuffix(name, ".zerops"); ok && owner.domain != "" {
+		name = short + "." + owner.domain
+	}
+	uxBlocks.PrintWarning(styles.WarningLine(i18n.T(i18n.VpnTunnelAddressCollision, addr, name, owner.projectName)))
 }
 
 // printConnected says how the services of the tunnel's project are named, and which names do not lead there.

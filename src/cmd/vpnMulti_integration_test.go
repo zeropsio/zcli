@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 	"github.com/zeropsio/zcli/src/cliStorage"
 	"github.com/zeropsio/zcli/src/constants"
 	"github.com/zeropsio/zcli/src/wg"
+	"github.com/zeropsio/zerops-go/types/uuid"
 )
 
 const (
@@ -182,6 +185,42 @@ func TestVpnUpMulti_KeepsTheKeyWhenTheVpnDoesNotStart(t *testing.T) {
 
 	assert.Equal(t, 1, res.ExitCode)
 	assert.Equal(t, []string{"POST " + publicKeyOf(t, f.tunnelKey(vpnTunnel1))}, server.Requests())
+}
+
+func TestVpnUpMulti_DisconnectsTheTunnelOfADeletedProjectWithTheSameNetwork(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.upMulti()
+	require.NoError(t, os.Rename(f.Wg.TunnelPath(vpnTunnel1), f.Wg.TunnelPath(vpnTunnel2)))
+	require.NoError(t, os.Rename(filepath.Join(f.Wg.stateDir, vpnTunnel1), filepath.Join(f.Wg.stateDir, vpnTunnel2)))
+
+	res := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Contains(t, res.Stderr, "VPN of vpn-project-1 disconnected")
+	assert.Equal(t, []string{vpnTunnel1}, f.Wg.Up())
+}
+
+// The new key is saved before the tunnel of the deleted project goes down, so a failed take-down costs no key.
+func TestVpnUpMulti_KeepsTheKeyWhenTheTunnelOfADeletedProjectStays(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	server := f.upMulti()
+	require.NoError(t, os.Rename(f.Wg.TunnelPath(vpnTunnel1), f.Wg.TunnelPath(vpnTunnel2)))
+	require.NoError(t, os.Rename(filepath.Join(f.Wg.stateDir, vpnTunnel1), filepath.Join(f.Wg.stateDir, vpnTunnel2)))
+	f.Wg.FailDown()
+
+	first := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi")
+	second := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi")
+
+	assert.Equal(t, 1, first.ExitCode)
+	assert.Contains(t, first.Stderr, "could not be disconnected")
+	assert.FileExists(t, f.Wg.TunnelPath(vpnTunnel1))
+	assert.Equal(t, 1, second.ExitCode)
+	requests := server.Requests()
+	require.Len(t, requests, 3)
+	assert.Equal(t, requests[1], requests[2])
+	assert.Equal(t, []string{vpnTunnel2}, f.Wg.Up())
 }
 
 func TestVpnUpMulti_RegistersNoKeyWithoutWireGuard(t *testing.T) {
@@ -369,6 +408,108 @@ func TestVpnUpMulti_SaysWhichHalfOfTheCheckFails(t *testing.T) {
 		require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
 		assert.Contains(t, res.Stderr, "core.zone1.zerops-project does not resolve on this computer. The project's DNS server is fda0:5ef:1:c0de::1")
 	})
+}
+
+func TestVpnUpMulti_WarnsWhenItsAddressIsAServiceOfTheNeighbour(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleVpnProject()
+	f.handleVpnProjectIn(vpnProjectID2, 2)
+	f.SeedLogin("personal")
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-vpn-test").ExitCode)
+	// Project 1 gave this computer 10.4.8.3 from its client network, which is the service network of project 2.
+	f.Wg.ReverseNames = map[netip.Addr]string{netip.MustParseAddr("10.4.8.3"): "db.zerops."}
+
+	res := f.Run("vpn", "up", "--project-id", vpnProjectID2, "--multi", "--skip-vpn-test")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Contains(t, res.Stderr, "10.4.8.3 is an address of this computer and also of db.zone2.zerops-project in project vpn-project-2. Connect to that service over IPv6")
+}
+
+func TestVpnUpMulti_RefusesANetworkThatAnotherTunnelRoutes(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.upMulti()
+	second := f.handleVpnProjectIn(vpnProjectID2, 2)
+	second.ipv4Network = 1
+
+	res := f.Run("vpn", "up", "--project-id", vpnProjectID2, "--multi", "--skip-vpn-test")
+
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.Stderr, "Network 10.4.4.0/22 already leads to VPN of vpn-project-1. Disconnect it first: zcli vpn down "+vpnTunnel1)
+	assert.Equal(t, []string{vpnTunnel1}, f.Wg.Up())
+	assertKeyRemovedAgain(t, second)
+	assert.NoFileExists(t, f.Wg.TunnelPath(vpnTunnel2))
+}
+
+// Two projects can have the same IPv4 network. Next to each other, the traffic of one would reach the other.
+func TestVpnUpMulti_RefusesTheNetworkOfTheZeropsVpn(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleVpnProject()
+	second := f.handleVpnProjectIn(vpnProjectID2, 2)
+	second.ipv4Network = 1
+	f.SeedLogin("personal")
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-vpn-test").ExitCode)
+
+	res := f.Run("vpn", "up", "--project-id", vpnProjectID2, "--multi", "--skip-vpn-test")
+
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.Stderr, "Network 10.4.4.0/22 already leads to VPN of vpn-project-1. Disconnect it first: zcli vpn down zerops")
+	assert.Equal(t, []string{"zerops"}, f.Wg.Up())
+	assertKeyRemovedAgain(t, second)
+	assert.NoFileExists(t, f.Wg.TunnelPath(vpnTunnel2))
+}
+
+func TestVpnUp_RefusesTheNetworkOfATunnel(t *testing.T) {
+	requireShell(t)
+	for _, foreign := range []bool{false, true} {
+		t.Run(fmt.Sprintf("config of another user %v", foreign), func(t *testing.T) {
+			f := newFixture(t)
+			first := f.handleVpnProject()
+			second := f.handleVpnProjectIn(vpnProjectID2, 2)
+			second.ipv4Network = 1
+			f.SeedLogin("personal")
+			require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID2, "--multi", "--skip-vpn-test").ExitCode)
+			label := "VPN of vpn-project-2"
+			if foreign {
+				require.NoError(t, os.Remove(f.Wg.TunnelPath(vpnTunnel2)))
+				label = "VPN " + vpnTunnel2
+			}
+
+			res := f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-vpn-test")
+
+			assert.Equal(t, 1, res.ExitCode)
+			assert.Contains(t, res.Stderr, "Network 10.4.4.0/22 already leads to "+label+". Disconnect it first: zcli vpn down "+vpnTunnel2)
+			assert.Equal(t, []string{vpnTunnel2}, f.Wg.Up())
+			assertKeyRemovedAgain(t, first)
+			assert.NotContains(t, f.LoadStorage().ProjectVpnKeyRegistry, uuid.ProjectId(vpnProjectID))
+		})
+	}
+}
+
+func TestVpnUp_WarnsWhenItsAddressIsAServiceOfATunnel(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleVpnProject()
+	f.handleVpnProjectIn(vpnProjectID2, 2)
+	f.SeedLogin("personal")
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID2, "--multi", "--skip-vpn-test").ExitCode)
+	// Project 1 gives this computer 10.4.8.3 from its client network, which is the service network of project 2.
+	f.Wg.ReverseNames = map[netip.Addr]string{netip.MustParseAddr("10.4.8.3"): "db.zerops."}
+
+	res := f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-vpn-test")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Contains(t, res.Stderr, "10.4.8.3 is an address of this computer and also of db.zone2.zerops-project in project vpn-project-2. Connect to that service over IPv6")
+}
+
+// assertKeyRemovedAgain checks that the key registered by the refused vpn up was removed at Zerops.
+func assertKeyRemovedAgain(t *testing.T, server *vpnServer) {
+	t.Helper()
+	requests := server.Requests()
+	require.Len(t, requests, 2)
+	assert.Equal(t, "DELETE "+strings.TrimPrefix(requests[0], "POST "), requests[1])
 }
 
 func TestVpnDown_ProjectIdTakesDownTheZeropsVpnOfThatProject(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -102,11 +103,14 @@ func newFakeWireGuard(t *testing.T, dir string) *fakeWireGuard {
 // host lists the interfaces that the fake wg-quick started and their addresses, and answers for the DNS servers of their projects.
 func (w *fakeWireGuard) host() vpnHost {
 	return vpnHost{
-		interfaceNames:  w.up,
-		interfaceAddrs:  w.addrs,
-		askDnsServer:    w.askDnsServer,
-		lookupHost:      w.lookupHost,
-		resolverProblem: func(string) wg.ResolverProblem { return wg.ResolverUnknown },
+		interfaceNames:    w.up,
+		interfaceAddrs:    w.addrs,
+		askDnsServer:      w.askDnsServer,
+		reverseName:       w.reverseName,
+		lookupHost:        w.lookupHost,
+		localAddrFor:      func(netip.Addr) (netip.Addr, error) { return netip.Addr{}, errors.New("no route") },
+		resolverProblem:   func(string) wg.ResolverProblem { return wg.ResolverUnknown },
+		interfaceNetworks: w.interfaceNetworks,
 	}
 }
 
@@ -148,6 +152,10 @@ func (w *fakeWireGuard) askDnsServer(_ context.Context, server netip.AddrPort, h
 	return errors.New("no answer")
 }
 
+func (w *fakeWireGuard) reverseName(_ context.Context, _ netip.AddrPort, addr netip.Addr) (string, error) {
+	return w.ReverseNames[addr], nil
+}
+
 // NoNames makes the system find no names, although the DNS servers of the projects answer.
 func (w *fakeWireGuard) NoNames() {
 	w.t.Helper()
@@ -164,6 +172,30 @@ func (w *fakeWireGuard) lookupHost(_ context.Context, host string) error {
 		}
 	}
 	return errors.New("no such host")
+}
+
+// interfaceNetworks reads the networks from the config that the interface was started with, as Linux tells them from its routes.
+func (w *fakeWireGuard) interfaceNetworks(name string) []netip.Prefix {
+	config, err := os.ReadFile(filepath.Join(w.stateDir, name))
+	if err != nil {
+		return nil
+	}
+	var routes []netip.Prefix
+	var addrs []netip.Addr
+	for line := range strings.Lines(string(config)) {
+		key, value, _ := strings.Cut(line, " = ")
+		for item := range strings.SplitSeq(value, ",") {
+			prefix, err := netip.ParsePrefix(strings.TrimSpace(item))
+			switch {
+			case err != nil:
+			case key == "AllowedIPs" && prefix.Addr().Is4():
+				routes = append(routes, prefix)
+			case key == "Address":
+				addrs = append(addrs, prefix.Addr())
+			}
+		}
+	}
+	return slices.DeleteFunc(routes, func(r netip.Prefix) bool { return slices.ContainsFunc(addrs, r.Contains) })
 }
 
 // upTunnelConfigs are the configs that the tunnels that answer were started with.

@@ -86,6 +86,7 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 				}
 			}
 
+			_, hadKey := cmdData.VpnKeys[project.Id]
 			privateKey, err := getOrCreatePrivateVpnKey(project.Id, cmdData)
 			if err != nil {
 				return err
@@ -95,6 +96,16 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 
 			vpnSettings, err := postProjectVpn(ctx, cmdData, project.Id, publicKey)
 			if err != nil {
+				return err
+			}
+
+			// Only the tunnels of other projects can share the network or addresses. Without tunnels, nothing is checked,
+			// so a zerops VPN that Windows still takes down in the background never counts.
+			var others []otherVpn
+			if tunnels, _ := h.upTunnels(); len(tunnels) > 0 {
+				others = h.otherVpns(cmdData.VpnKeys, tunnels, project.Id)
+			}
+			if err := checkNetwork(ctx, cmdData, project, vpnSettings, others, publicKey, !hadKey); err != nil {
 				return err
 			}
 
@@ -121,6 +132,9 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 
 			if err := wgQuickUp(ctx, filePath, checkInstallation, dnsSetup); err != nil {
 				return err
+			}
+			if len(others) > 0 {
+				h.warnAboutSharedAddressesOf(ctx, uxBlocks, project, vpnSettings, others)
 			}
 
 			if vpnTest && dnsSetup {

@@ -40,8 +40,12 @@ type vpnHost struct {
 	interfaceNames  func() ([]string, error)
 	interfaceAddrs  func() ([]netip.Addr, error)
 	askDnsServer    func(ctx context.Context, server netip.AddrPort, host string) error
+	reverseName     func(ctx context.Context, server netip.AddrPort, addr netip.Addr) (string, error)
 	lookupHost      func(ctx context.Context, host string) error
+	localAddrFor    func(dst netip.Addr) (netip.Addr, error)
 	resolverProblem func(interfaceName string) wg.ResolverProblem
+	// interfaceNetworks reads the networks of a VPN whose config zcli cannot read.
+	interfaceNetworks func(interfaceName string) []netip.Prefix
 }
 
 func newVpnHost() vpnHost {
@@ -49,12 +53,15 @@ func newVpnHost() vpnHost {
 		interfaceNames: wg.InterfaceNames,
 		interfaceAddrs: nettools.InterfaceAddrs,
 		askDnsServer:   nettools.AskDnsServer,
+		reverseName:    nettools.ReverseName,
 		lookupHost:     nettools.LookupHost,
+		localAddrFor:   nettools.LocalAddrFor,
 		resolverProblem: func(interfaceName string) wg.ResolverProblem {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			return wg.FindResolverProblem(ctx, interfaceName)
 		},
+		interfaceNetworks: wg.InterfaceNetworks,
 	}
 }
 
