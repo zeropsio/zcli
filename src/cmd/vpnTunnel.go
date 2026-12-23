@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/zeropsio/zcli/src/uxBlock"
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
 	"github.com/zeropsio/zcli/src/wg"
+	"github.com/zeropsio/zcli/src/zeropsRestApiClient"
 	"github.com/zeropsio/zerops-go/dto/output"
 	"github.com/zeropsio/zerops-go/types/uuid"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -148,6 +150,17 @@ func (h vpnHost) works(ctx context.Context, t wg.Tunnel) error {
 		return errors.Wrap(errNoNames, err.Error())
 	}
 	return nil
+}
+
+// worksAll asks every tunnel at once, so that a list of many tunnels takes as long as the slowest one.
+func (h vpnHost) worksAll(ctx context.Context, tunnels []wg.Tunnel) []error {
+	errs := make([]error, len(tunnels))
+	var wait sync.WaitGroup
+	for i, t := range tunnels {
+		wait.Go(func() { errs[i] = h.works(ctx, t) })
+	}
+	wait.Wait()
+	return errs
 }
 
 // tunnelUp connects the project next to all other VPNs of this computer.
@@ -583,6 +596,63 @@ func eachTunnel(tunnels []wg.Tunnel, do func(t wg.Tunnel) error) error {
 		errs = append(errs, do(t))
 	}
 	return stderrors.Join(errs...)
+}
+
+// forgetTunnel disconnects the tunnel, then deletes its config file and with it the private key.
+// The file of a tunnel that stays up is kept, so that the next vpn up can still use its key.
+func forgetTunnel(ctx context.Context, uxBlocks uxBlock.UxBlocks, t wg.Tunnel, checkInstallation bool) error {
+	if t.Up || t.Dead {
+		if err := disconnectTunnel(ctx, uxBlocks, t, checkInstallation); err != nil {
+			return err
+		}
+	}
+	return t.Forget()
+}
+
+// clearTunnel removes the project's tunnel and its key, at Zerops and here. It reports whether the project had a tunnel.
+func (h vpnHost) clearTunnel(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData, projectId uuid.ProjectId) (bool, error) {
+	tunnels, unlock, err := h.lockTunnels(ctx, cmdData.UxBlocks)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+
+	t, ok := findTunnel(tunnels, projectId.Native())
+	if !ok {
+		return false, nil
+	}
+	if err := disconnectTunnel(ctx, cmdData.UxBlocks, t, false); err != nil {
+		return true, err
+	}
+	// Another user of the computer has the key of a tunnel that is known by its name only.
+	if t.ProjectId != "" {
+		if err := deleteProjectVpn(ctx, cmdData.RestApiClient, projectId, t.PrivateKey.PublicKey()); err != nil {
+			return true, err
+		}
+		cmdData.UxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnTunnelKeyRemoved, t.PrivateKey.PublicKey().String())))
+	}
+	return true, t.Forget()
+}
+
+// deleteTunnelKeys removes the keys of the tunnels at Zerops before a logout forgets them. It waits 3 seconds at most, because a logout must not
+// depend on Zerops, and returns the tunnels whose key stays registered.
+func deleteTunnelKeys(ctx context.Context, restApiClient *zeropsRestApiClient.Handler, tunnels []wg.Tunnel) []wg.Tunnel {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var lock sync.Mutex
+	var left []wg.Tunnel
+	var wait sync.WaitGroup
+	for _, t := range tunnels {
+		wait.Go(func() {
+			if err := deleteProjectVpn(ctx, restApiClient, t.ProjectId, t.PrivateKey.PublicKey()); err != nil {
+				lock.Lock()
+				left = append(left, t)
+				lock.Unlock()
+			}
+		})
+	}
+	wait.Wait()
+	return left
 }
 
 func hasAddressIn(addrs []netip.Addr, network string) bool {

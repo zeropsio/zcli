@@ -70,6 +70,7 @@ const (
 	CmdDescLogout          = "CmdDescLogout"
 	LogoutVpnDisconnecting = "LogoutVpnDisconnecting"
 	LogoutSuccess          = "LogoutSuccess"
+	LogoutSuccessVpnLeft   = "LogoutSuccessVpnLeft"
 	LogoutEnvToken         = "LogoutEnvToken"
 	LogoutRevokeFailed     = "LogoutRevokeFailed"
 	LogoutNotLoggedIn      = "LogoutNotLoggedIn"
@@ -289,6 +290,23 @@ const (
 	VpnTunnelDown         = "VpnTunnelDown"
 	VpnTunnelNotConnected = "VpnTunnelNotConnected"
 	VpnTunnelNotFound     = "VpnTunnelNotFound"
+
+	// vpn status
+	CmdHelpVpnStatus       = "CmdHelpVpnStatus"
+	CmdDescVpnStatus       = "CmdDescVpnStatus"
+	VpnStatusWorks         = "VpnStatusWorks"
+	VpnStatusDoesNotAnswer = "VpnStatusDoesNotAnswer"
+	VpnStatusNoNames       = "VpnStatusNoNames"
+	VpnStatusNotChecked    = "VpnStatusNotChecked"
+	VpnStatusShortNames    = "VpnStatusShortNames"
+	VpnTunnelsConnected    = "VpnTunnelsConnected"
+
+	// vpn clear
+	CmdDescVpnClear     = "CmdDescVpnClear"
+	VpnClearMultiFlag   = "VpnClearMultiFlag"
+	VpnClearNoTunnel    = "VpnClearNoTunnel"
+	VpnTunnelKeyRemoved = "VpnTunnelKeyRemoved"
+	VpnTunnelKeyLeft    = "VpnTunnelKeyLeft"
 
 	// vpn shared
 	VpnWgQuickIsNotInstalled        = "VpnWgQuickIsNotInstalled"

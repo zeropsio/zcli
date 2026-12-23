@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -91,12 +92,15 @@ func TestVpnUpMulti_TunnelOfAnotherUser(t *testing.T) {
 		require.NoError(t, os.Remove(f.Wg.TunnelPath(vpnTunnel1)))
 
 		res := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi")
+		status := f.Run("vpn", "status")
 
 		require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
 		assert.Contains(t, res.Stderr, "VPN of vpn-project-1 is already connected")
 		assert.Contains(t, res.Stderr, "VPN of vpn-project-1 was connected by another user of this computer or by sudo.")
 		assert.Len(t, server.Requests(), 1)
 		assert.NoFileExists(t, f.Wg.TunnelPath(vpnTunnel1))
+		assert.Contains(t, status.Stdout, vpnTunnel1)
+		assert.Contains(t, status.Stdout, "cannot be checked")
 		assert.Equal(t, []string{vpnTunnel1}, f.Wg.Up())
 	})
 	t.Run("its names do not work", func(t *testing.T) {
@@ -545,6 +549,70 @@ func TestVpnDown_NamesWhoStaysConnected(t *testing.T) {
 	assert.Equal(t, []string{vpnTunnel2}, f.Wg.Up())
 }
 
+func TestVpnStatus(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.upMulti()
+	f.seedData(cliStorage.Data{})
+
+	list := f.Run("vpn", "status")
+	works := f.Run("vpn", "status", vpnProjectID)
+	f.Wg.Silence(vpnTunnel1)
+	silent := f.Run("vpn", "status", vpnTunnel1)
+	unknown := f.Run("vpn", "status", "zerops-00000000")
+	zerops := f.Run("vpn", "status", "zerops")
+
+	assert.Contains(t, list.Stdout, vpnTunnel1)
+	assert.Contains(t, list.Stdout, "vpn-project-1")
+	assert.Equal(t, 0, works.ExitCode)
+	assert.Equal(t, 1, silent.ExitCode)
+	assert.Contains(t, silent.Stdout, "does not answer")
+	assert.Equal(t, 1, unknown.ExitCode)
+	assert.Equal(t, 1, zerops.ExitCode)
+}
+
+func TestVpnClearMulti(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	server := f.upMulti()
+	publicKey := publicKeyOf(t, f.tunnelKey(vpnTunnel1))
+	f.Wg.SetUp("zerops")
+
+	res := f.Run("vpn", "clear", "--project-id", vpnProjectID, "--multi")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Equal(t, []string{"POST " + publicKey, "DELETE " + publicKey}, server.Requests())
+	assert.Equal(t, []string{"zerops"}, f.Wg.Up())
+	assert.NoFileExists(t, f.Wg.TunnelPath(vpnTunnel1))
+}
+
+func TestVpnClearMulti_KeyIsAlreadyGoneAtZerops(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	server := f.upMulti()
+	server.Refuse(http.StatusNotFound, "vpnPublicKeyNotFound")
+
+	res := f.Run("vpn", "clear", "--project-id", vpnProjectID, "--multi")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.NoFileExists(t, f.Wg.TunnelPath(vpnTunnel1))
+}
+
+func TestLogout_DisconnectsTheTunnelsAndDeletesTheirKeys(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleLogout()
+	server := f.upMulti()
+	key := f.tunnelKey(vpnTunnel1)
+
+	res := f.Run("logout")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Empty(t, f.Wg.Up())
+	assert.NoFileExists(t, f.Wg.TunnelPath(vpnTunnel1))
+	assert.Equal(t, []string{"POST " + publicKeyOf(t, key), "DELETE " + publicKeyOf(t, key)}, server.Requests())
+}
+
 // A tunnel that sudo started has its config beside the others, but only root can read it.
 func TestVpnDown_TunnelWhoseConfigThisUserCannotRead(t *testing.T) {
 	requireShell(t)
@@ -603,6 +671,180 @@ func TestVpnUp_RefusesMultiWithAutoDisconnect(t *testing.T) {
 	assert.Contains(t, res.Stderr, "Use either --multi or --auto-disconnect, not both.")
 }
 
+func TestVpnStatus_ZeropsVpnAndTunnelOfOneProject(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleVpnProject()
+	f.SeedLogin("personal")
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-vpn-test").ExitCode)
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi", "--skip-vpn-test").ExitCode)
+
+	works := f.Run("vpn", "status", vpnProjectID)
+	f.Wg.Silence(vpnTunnel1)
+	silentTunnel := f.Run("vpn", "status", vpnProjectID)
+	zeropsOnly := f.Run("vpn", "status", "zerops")
+	f.Wg.FailPing()
+	silentZerops := f.Run("vpn", "status", "zerops")
+
+	require.Equalf(t, 0, works.ExitCode, "stderr=%q", works.Stderr)
+	assert.Equal(t, 1, silentTunnel.ExitCode)
+	assert.Contains(t, silentTunnel.Stdout, "does not answer")
+	assert.Equal(t, 0, zeropsOnly.ExitCode)
+	assert.Equal(t, 1, silentZerops.ExitCode)
+}
+
+func TestVpnStatus_TunnelWithoutNames(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.upMulti("--skip-dns-setup")
+
+	res := f.Run("vpn", "status")
+
+	assert.Contains(t, res.Stderr, "DNS server of vpn-project-1: fda0:5ef:1:c0de::1")
+	assert.NotContains(t, res.Stderr, "zone1.zerops-project")
+}
+
+// A row says what was checked: the project's DNS server, then the names of this computer.
+func TestVpnStatus_TunnelWhoseNamesDoNotWork(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.upMulti()
+	f.Wg.NoNames()
+
+	res := f.Run("vpn", "status", vpnProjectID)
+
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.Stdout, "names do not work")
+	assert.NotContains(t, res.Stdout, "does not answer")
+}
+
+func TestVpnStatus_VpnThatIsNotConnected(t *testing.T) {
+	f := newFixture(t)
+
+	res := f.Run("vpn", "status", vpnProjectID)
+
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.Stderr, "No VPN with the name or project ID "+vpnProjectID+" is connected.")
+}
+
+// v1.1.5 saved the key without the project's name.
+func TestVpnStatus_NamesTheProjectOfAnOlderZcli(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleVpnProject()
+	f.SeedLogin("personal")
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-vpn-test").ExitCode)
+	data := f.LoadStorage()
+	key := data.ProjectVpnKeyRegistry[uuid.ProjectId(vpnProjectID)]
+	key.ProjectName = ""
+	data.ProjectVpnKeyRegistry[uuid.ProjectId(vpnProjectID)] = key
+	f.seedData(data)
+
+	res := f.Run("vpn", "status")
+
+	assert.Contains(t, res.Stdout, "vpn-project-1")
+	assert.Contains(t, res.Stderr, "Short names, such as db.zerops, reach services of vpn-project-1.")
+}
+
+// The zerops VPN without names has nothing left to ask, so it cannot count as working.
+func TestVpnStatus_ZeropsVpnWithoutNames(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleVpnProject()
+	f.SeedLogin("personal")
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-dns-setup").ExitCode)
+
+	res := f.Run("vpn", "status", "zerops")
+
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.Stdout, "cannot be checked")
+	assert.NotContains(t, res.Stderr, "Short names")
+}
+
+// An older zcli logged out first. Its logout kept the tunnels and their keys at Zerops.
+func TestLogout_NamesTheKeysAfterAnOlderLogout(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleLogout()
+	f.upMulti()
+	key := f.tunnelKey(vpnTunnel1)
+	f.seedData(cliStorage.Data{})
+
+	res := f.Run("logout")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Contains(t, res.Stderr, "The VPN key of vpn-project-1 is still registered at Zerops. After the next login, remove it: zcli vpn key remove "+publicKeyOf(t, key)+" -P "+vpnProjectID)
+	assert.Empty(t, f.Wg.Up())
+}
+
+func TestLogout_LeavesNoLockBesideTheZeropsVpn(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleLogout()
+	f.handleVpnProject()
+	f.SeedLogin("personal")
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-vpn-test").ExitCode)
+
+	res := f.Run("logout")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.NoFileExists(t, filepath.Join(filepath.Dir(f.Wg.ConfigPath), "zerops-tunnels.lock"))
+}
+
+func TestLogout_LeavesNoFilesOnAComputerWithoutVpn(t *testing.T) {
+	f := newFixture(t)
+	f.handleLogout()
+	f.SeedLogin("personal")
+
+	res := f.Run("logout")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	entries, err := os.ReadDir(filepath.Dir(f.Wg.ConfigPath))
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+func TestLogout_LeavesTheTunnelOfAnotherUser(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleLogout()
+	f.upMulti()
+	require.NoError(t, os.Remove(f.Wg.TunnelPath(vpnTunnel1)))
+
+	res := f.Run("logout")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Equal(t, []string{vpnTunnel1}, f.Wg.Up())
+}
+
+func TestLogout_SaysWhichKeyStaysAtZerops(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleLogout()
+	server := f.upMulti()
+	server.Refuse(http.StatusInternalServerError, "internalServerError")
+	key := f.tunnelKey(vpnTunnel1)
+
+	res := f.Run("logout")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Contains(t, res.Stderr, "The VPN key of vpn-project-1 is still registered at Zerops. After the next login, remove it: zcli vpn key remove "+publicKeyOf(t, key)+" -P "+vpnProjectID)
+}
+
+func TestLogout_SaysSoWhenAVpnStaysConnected(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleLogout()
+	f.upMulti()
+	f.Wg.FailDown()
+
+	res := f.Run("logout")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Contains(t, res.Stderr, "Successfully logged out.")
+	assert.NotContains(t, res.Stderr, "You are now disconnected")
+}
+
 func TestVpnDown_RefusesAnEmptyTarget(t *testing.T) {
 	requireShell(t)
 	f := newFixture(t)
@@ -623,4 +865,29 @@ func TestVpnDown_AllWithNothingConnected(t *testing.T) {
 
 	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
 	assert.Contains(t, res.Stderr, "No VPN is connected.")
+}
+
+func TestVpnClearMulti_ProjectWithoutTunnel(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleVpnProject()
+	f.SeedLogin("personal")
+
+	res := f.Run("vpn", "clear", "--project-id", vpnProjectID, "--multi")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Contains(t, res.Stderr, "vpn-project-1 has no VPN made by --multi.")
+}
+
+func TestRootCommand_NamesTunnelsWithoutTheZeropsVpn(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleUserInfo("personal")
+	f.upMulti()
+
+	res := f.Run()
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Contains(t, res.Stdout, "VPN connection is active")
+	assert.Contains(t, res.Stdout, "Projects with a VPN of their own: "+vpnTunnel1+" (vpn-project-1).")
 }

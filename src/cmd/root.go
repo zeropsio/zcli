@@ -82,16 +82,18 @@ func rootCmd(h vpnHost) *cmdBuilder.Cmd {
 			if err != nil {
 				return err
 			}
-			if vpnActive {
+			tunnels, _ := h.upTunnels()
+			if vpnActive || len(tunnels) > 0 {
 				vpnStatusText = i18n.T(i18n.VpnCheckingConnectionIsActive)
 			} else {
 				vpnStatusText = i18n.T(i18n.VpnCheckingConnectionIsNotActive)
 			}
 
-			cmdData.Stdout.PrintLines(
-				i18n.T(i18n.LoggedWelcome, loggedUser, vpnStatusText),
-				printer.EmptyLine,
-			)
+			cmdData.Stdout.PrintLines(i18n.T(i18n.LoggedWelcome, loggedUser, vpnStatusText))
+			if len(tunnels) > 0 {
+				cmdData.Stdout.PrintLines(i18n.T(i18n.VpnTunnelsConnected, tunnelList(tunnels)))
+			}
+			cmdData.Stdout.PrintLines(printer.EmptyLine)
 
 			// print the default command help
 			cmdData.PrintHelp()

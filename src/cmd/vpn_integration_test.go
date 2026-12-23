@@ -170,7 +170,7 @@ func TestVpnUp_ConnectsWithSavedKey(t *testing.T) {
 
 	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
 	assert.Equal(t, []string{"POST " + publicKeyOf(t, vpnPrivateKey)}, server.Requests())
-	assert.Equal(t, []string{"wg-quick up " + f.Wg.ConfigPath, "ping -c 1 logger.core.zerops"}, f.Wg.Calls())
+	assert.Equal(t, []string{"wg-quick up " + f.Wg.ConfigPath, "ping -n -c 1 logger.core.zerops"}, f.Wg.Calls())
 	assert.Equal(t, []string{"zerops"}, f.Wg.Up())
 	config := f.readFile(f.Wg.ConfigPath)
 	assert.Contains(t, config, "PrivateKey = "+vpnPrivateKey+"\n")

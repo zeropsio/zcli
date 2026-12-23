@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"slices"
 
 	"github.com/zeropsio/zcli/src/cliStorage"
 	"github.com/zeropsio/zcli/src/cmdBuilder"
@@ -10,6 +11,7 @@ import (
 	"github.com/zeropsio/zcli/src/loginSession"
 	"github.com/zeropsio/zcli/src/uxBlock"
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
+	"github.com/zeropsio/zcli/src/wg"
 	"github.com/zeropsio/zcli/src/zeropsRestApiClient"
 )
 
@@ -23,6 +25,22 @@ func logoutCmd(h vpnHost) *cmdBuilder.Cmd {
 			data := cmdData.CliStorage.Data()
 			envToken := cmdBuilder.EnvToken()
 			hasStoredLogin := data.Token != "" || data.LoginSession.IsSet()
+
+			// The tunnels of another user stay, because their keys are not in this user's files. If the lock fails, all tunnels stay.
+			tunnels, unlock, lockErr := h.lockTunnels(ctx, uxBlocks)
+			if lockErr == nil {
+				defer unlock()
+			}
+			tunnels = slices.DeleteFunc(tunnels, func(t wg.Tunnel) bool { return t.ProjectId == "" })
+			// The keys are removed at Zerops while the login still works.
+			var keysLeft []wg.Tunnel
+			if envToken != "" || hasStoredLogin {
+				restApiClient, _ := cmdBuilder.NewRestApiClient(data, cmdData.CliStorage)
+				keysLeft = deleteTunnelKeys(ctx, restApiClient, tunnels)
+			} else {
+				// An older zcli logged out first, so every key stays at Zerops.
+				keysLeft = tunnels
+			}
 
 			// Personal tokens stay valid, only a browser login is revoked on the server.
 			if data.LoginSession.IsSet() {
@@ -39,8 +57,16 @@ func logoutCmd(h vpnHost) *cmdBuilder.Cmd {
 			if err != nil {
 				return err
 			}
+			vpnLeft := false
 			if vpnActive {
-				_ = disconnectVpn(ctx, uxBlocks, false, false)
+				vpnLeft = disconnectVpn(ctx, uxBlocks, false, false) != nil
+			}
+			if err := eachTunnel(tunnels, func(t wg.Tunnel) error { return forgetTunnel(ctx, uxBlocks, t, false) }); err != nil {
+				uxBlocks.PrintWarning(styles.WarningLine(err.Error()))
+				vpnLeft = true
+			}
+			for _, t := range keysLeft {
+				uxBlocks.PrintWarning(styles.WarningLine(i18n.T(i18n.VpnTunnelKeyLeft, t.ProjectName, t.PrivateKey.PublicKey().String(), t.ProjectId.Native())))
 			}
 
 			switch {
@@ -48,6 +74,8 @@ func logoutCmd(h vpnHost) *cmdBuilder.Cmd {
 				uxBlocks.PrintWarning(styles.WarningLine(i18n.T(i18n.LogoutEnvToken, constants.CliTokenEnvVar)))
 			case !hasStoredLogin:
 				uxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.LogoutNotLoggedIn)))
+			case vpnLeft:
+				uxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.LogoutSuccessVpnLeft)))
 			default:
 				uxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.LogoutSuccess)))
 			}

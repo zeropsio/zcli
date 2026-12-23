@@ -3,21 +3,44 @@ package cmd
 import (
 	"context"
 
+	"github.com/pkg/errors"
+
 	"github.com/zeropsio/zcli/src/cliStorage"
 	"github.com/zeropsio/zcli/src/cmdBuilder"
+	"github.com/zeropsio/zcli/src/i18n"
+	"github.com/zeropsio/zcli/src/uxBlock/styles"
+	"github.com/zeropsio/zcli/src/wg"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 func vpnClearCmd(h vpnHost) *cmdBuilder.Cmd {
 	return cmdBuilder.NewCmd().
 		Use("clear").
-		Short("Disconnects Zerops VPN, removes registered public key from the project via API and deletes locally stored wg key.").
+		Short(i18n.T(i18n.CmdDescVpnClear)).
 		ScopeLevel(cmdBuilder.ScopeProject()).
+		BoolFlag(vpnFlagMulti, false, i18n.T(i18n.VpnClearMultiFlag)).
 		HelpFlag("Help for the 'vpn clear' command.").
 		LoggedUserRunFunc(func(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData) error {
 			project, err := cmdData.Project.Expect("project is null")
 			if err != nil {
 				return err
+			}
+
+			onlyTunnel := cmdData.Params.OnCommandLine(vpnFlagMulti) && cmdData.Params.GetBool(vpnFlagMulti)
+			if onlyTunnel && !wg.TunnelsSupported {
+				return errors.New(i18n.T(i18n.VpnMultiNotSupported))
+			}
+			if wg.TunnelsSupported {
+				hadTunnel, err := h.clearTunnel(ctx, cmdData, project.Id)
+				if err != nil {
+					return err
+				}
+				if onlyTunnel {
+					if !hadTunnel {
+						cmdData.UxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.VpnClearNoTunnel, project.Name.Native())))
+					}
+					return nil
+				}
 			}
 
 			// The zerops VPN of another project stays connected. If its project is unknown, it may be this one.

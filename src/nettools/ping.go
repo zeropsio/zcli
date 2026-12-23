@@ -9,7 +9,8 @@ import (
 )
 
 func Ping(ctx context.Context, address string) error {
-	cmd := []string{"-c", "1", address}
+	// Without -n, ping waits for the name of the address that answered, up to 10 s on Linux.
+	cmd := []string{"-n", "-c", "1", address}
 
 	if runtime.GOOS == "windows" {
 		cmd = []string{"/n", "1", address}

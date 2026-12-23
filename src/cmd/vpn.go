@@ -12,6 +12,7 @@ func vpnCmd(h vpnHost) *cmdBuilder.Cmd {
 		HelpFlag(i18n.T(i18n.CmdHelpVpn)).
 		AddChildrenCmd(vpnUpCmd(h)).
 		AddChildrenCmd(vpnDownCmd(h)).
+		AddChildrenCmd(vpnStatusCmd(h)).
 		AddChildrenCmd(vpnConfigCmd()).
 		AddChildrenCmd(vpnClearCmd(h)).
 		AddChildrenCmd(vpnKeyCmd())

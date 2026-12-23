@@ -120,13 +120,7 @@ func createCmdRunFunc(
 			VpnKeys:      storedData.ProjectVpnKeyRegistry,
 		}
 
-		host := storedData.RegionData.Address
-		if host == "" {
-			host = constants.DefaultRegion
-		}
-		source := tokenSource(storedData, cliStorage, host)
-		cmdData.tokenSource = source
-		cmdData.RestApiClient = zeropsRestApiClient.NewTokenSourceClient(source, host)
+		cmdData.RestApiClient, cmdData.tokenSource = NewRestApiClient(storedData, cliStorage)
 
 		err = func() error {
 			if cmd.scopeLevel != nil {
@@ -137,11 +131,21 @@ func createCmdRunFunc(
 			return cmd.loggedUserRunFunc(ctx, cmdData)
 		}()
 		// The root command reports API errors in its output and succeeds, so an expired session is checked even without err.
-		if session, ok := source.(*loginSession.Source); ok && session.Expired() {
+		if session, ok := cmdData.tokenSource.(*loginSession.Source); ok && session.Expired() {
 			return errorsx.NewUserError(i18n.T(i18n.LoginSessionExpired), err)
 		}
 		return err
 	}
+}
+
+// NewRestApiClient talks to the region of the login with its token: the one from the environment first, then the stored one.
+func NewRestApiClient(data cliStorage.Data, storage *cliStorage.Handler) (*zeropsRestApiClient.Handler, zeropsRestApiClient.TokenSource) {
+	host := data.RegionData.Address
+	if host == "" {
+		host = constants.DefaultRegion
+	}
+	source := tokenSource(data, storage, host)
+	return zeropsRestApiClient.NewTokenSourceClient(source, host), source
 }
 
 func EnvToken() string {

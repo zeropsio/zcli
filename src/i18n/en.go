@@ -79,6 +79,7 @@ and your %s.`,
 	CmdDescLogout:          "Disconnect from VPN and log out from your Zerops account",
 	LogoutVpnDisconnecting: "Disconnecting from VPN. Please provide your password if prompted.",
 	LogoutSuccess:          "Successfully logged out. You are now disconnected from Zerops services.",
+	LogoutSuccessVpnLeft:   "Successfully logged out.",
 	LogoutEnvToken:         "You are still authenticated by the %s env variable until you unset it.",
 	LogoutRevokeFailed:     "The login session could not be revoked on the server: %s",
 	LogoutNotLoggedIn:      "You are not logged in.",
@@ -317,7 +318,24 @@ at https://docs.zerops.io/references/cli for further details.`,
 	VpnDownOthersStay:     "Still connected: %s. To disconnect all, run zcli vpn down --all.",
 	VpnTunnelDown:         "%s disconnected",
 	VpnTunnelNotConnected: "%s is not connected",
-	VpnTunnelNotFound:     "No VPN with the name or project ID %s is connected.",
+	VpnTunnelNotFound:     "No VPN with the name or project ID %s is connected. Run zcli vpn status to see the connected ones.",
+
+	// vpn status
+	CmdHelpVpnStatus:       "Help for the vpn status command.",
+	CmdDescVpnStatus:       "Lists the connected Zerops VPNs and checks each of them. With a project ID or a VPN name, the exit code is 0 only if every VPN of that project answers and its names work on this computer.",
+	VpnStatusWorks:         "works",
+	VpnStatusDoesNotAnswer: "does not answer",
+	VpnStatusNoNames:       "names do not work",
+	VpnStatusNotChecked:    "cannot be checked",
+	VpnStatusShortNames:    "Short names, such as db.zerops, reach services of %s.",
+	VpnTunnelsConnected:    "Projects with a VPN of their own: %s.",
+
+	// vpn clear
+	CmdDescVpnClear:     "Disconnects the VPN of a project and removes its keys from Zerops and from this computer.",
+	VpnClearMultiFlag:   "If set, removes only the VPN that zcli vpn up --multi made, with its key.",
+	VpnClearNoTunnel:    "%s has no VPN made by --multi.",
+	VpnTunnelKeyRemoved: "Removed registered public key from project via API: %s",
+	VpnTunnelKeyLeft:    "The VPN key of %s is still registered at Zerops. After the next login, remove it: zcli vpn key remove %s -P %s",
 
 	// vpn shared
 	VpnWgQuickIsNotInstalled:        "wg-quick is not installed, please visit https://www.wireguard.com/install/",
