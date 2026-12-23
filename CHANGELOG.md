@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.1.6] - 2026-12-23
+
+### Changed
+- a command is refused if the service from `.zcli.yml` or an environment variable is not in the project typed on the command line
+
+### Fixed
+- a project ID passed as an argument is no longer ignored when a project scope is saved
+- a project or service ID typed on the command line is no longer replaced by the one from `.zcli.yml` or an environment variable
+- any other flag typed on the command line also beats `.zcli.yml` and environment variables, including `--flag=false` and an empty value
+
 ## [v1.1.5] - 2026-12-22
 
 ### Changed

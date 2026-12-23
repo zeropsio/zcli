@@ -3,6 +3,7 @@ package cmdBuilder
 import (
 	"context"
 
+	"github.com/pkg/errors"
 	"github.com/zeropsio/zcli/src/cliStorage"
 	"github.com/zeropsio/zcli/src/entity"
 	"github.com/zeropsio/zcli/src/entity/repository"
@@ -62,22 +63,19 @@ func (p *projectScope) LoadSelectedScope(ctx context.Context, _ *Cmd, cmdData *L
 		return nil
 	}
 
+	explicitProjectId, typed := givenProjectId(cmdData)
+
 	// service scope is set - use project from it
 	if service, filled := cmdData.Service.Get(); filled {
+		if typed && !serviceTyped(cmdData) && explicitProjectId != "" && explicitProjectId != service.ProjectId.Native() {
+			return errors.New(i18n.T(i18n.ErrorServiceNotInProject, service.Name.Native(), service.ProjectId.Native(), explicitProjectId))
+		}
 		project, err := repository.GetProjectById(ctx, cmdData.RestApiClient, service.ProjectId)
 		if err == nil {
 			cmdData.Project = optional.New(project)
 			return nil
 		}
 		cmdData.Project = optional.New(project)
-	}
-
-	// an explicitly given project id always beats the saved scope, the flag beats the positional argument
-	explicitProjectId := cmdData.Params.GetString(ProjectArgName)
-	if explicitProjectId == "" {
-		if projectId, exists := cmdData.Args[ProjectArgName]; exists {
-			explicitProjectId = projectId[0]
-		}
 	}
 
 	if explicitProjectId != "" {
@@ -123,6 +121,24 @@ func (p *projectScope) LoadSelectedScope(ctx context.Context, _ *Cmd, cmdData *L
 	cmdData.UxBlocks.PrintInfo(styles.InfoWithValueLine(i18n.T(i18n.SelectedProject), project.Name.String()))
 
 	return nil
+}
+
+// givenProjectId returns the project id from the --project-id flag, the argument, an env or a config file, in this order.
+// typed is true if the id is on the command line, also when it is empty.
+func givenProjectId(cmdData *LoggedUserCmdData) (projectId string, typed bool) {
+	if cmdData.Params.OnCommandLine(ProjectArgName) {
+		return cmdData.Params.GetString(ProjectArgName), true
+	}
+	if projectIds, exists := cmdData.Args[ProjectArgName]; exists {
+		return projectIds[0], true
+	}
+	return cmdData.Params.GetString(ProjectArgName), false
+}
+
+// serviceTyped reports whether a service id or name is on the command line.
+func serviceTyped(cmdData *LoggedUserCmdData) bool {
+	_, hasArg := cmdData.Args[ServiceArgName]
+	return hasArg || cmdData.Params.OnCommandLine(serviceFlagName)
 }
 
 func (p *projectScope) SelectProject(ctx context.Context, cmdData *LoggedUserCmdData, opts ...uxHelpers.ProjectSelectorOption) (entity.Project, bool, error) {

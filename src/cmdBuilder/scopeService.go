@@ -63,8 +63,9 @@ func (s *serviceScope) LoadSelectedScope(ctx context.Context, cmd *Cmd, cmdData 
 	var service entity.Service
 	var err error
 
-	// service id is passed as a flag
-	if serviceId := cmdData.Params.GetString(serviceFlagName); serviceId != "" {
+	// The --service-id flag beats the argument, and the argument beats a service id from an env or a config file.
+	_, hasArg := cmdData.Args[ServiceArgName]
+	if serviceId := cmdData.Params.GetString(serviceFlagName); serviceId != "" && (!hasArg || cmdData.Params.OnCommandLine(serviceFlagName)) {
 		service, err = repository.GetServiceById(
 			ctx,
 			cmdData.RestApiClient,
@@ -148,8 +149,8 @@ func (s *serviceScope) LoadSelectedScope(ctx context.Context, cmd *Cmd, cmdData 
 func createNewService(ctx context.Context, project entity.Project, cmdData *LoggedUserCmdData) (entity.Service, error) {
 	configContent, err := yamlReader.ReadZeropsYamlContent(
 		cmdData.UxBlocks,
-		cmdData.Params.GetString("workingDir"),
-		cmdData.Params.GetString("zeropsYamlPath"),
+		cmdData.Params.GetString("working-dir"),
+		cmdData.Params.GetString("zerops-yaml-path"),
 	)
 	if err != nil {
 		return entity.Service{}, err

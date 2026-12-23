@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"sync"
 	"testing"
 
@@ -117,6 +118,52 @@ func TestProjectDeleteCommand_ExplicitProjectBeatsSavedScope(t *testing.T) {
 
 			require.Equalf(t, 0, res.ExitCode, "stderr=%q stdout=%q", res.Stderr, res.Stdout)
 			require.Equal(t, []string{tt.wantDelete}, deleted())
+		})
+	}
+}
+
+// TestProjectDeleteCommand_TypedProjectBeatsDefaults checks that a project id from .zcli.yml or an env never replaces a typed one.
+func TestProjectDeleteCommand_TypedProjectBeatsDefaults(t *testing.T) {
+	for _, source := range []string{"config file", "env"} {
+		for _, args := range [][]string{{deleteOtherProjectID}, {"--project-id", deleteOtherProjectID}} {
+			t.Run(source+" "+args[0], func(t *testing.T) {
+				f := newFixture(t)
+				t.Chdir(t.TempDir())
+				if source == "env" {
+					t.Setenv("ZEROPS_PROJECTID", pushProjectID)
+				} else {
+					require.NoError(t, os.WriteFile(".zcli.yml", []byte("projectId: "+pushProjectID+"\n"), 0o600))
+				}
+				f.SeedLogin("test-token")
+				deleted := registerProjectDeleteStubs(f, pushProjectID, deleteOtherProjectID)
+
+				res := f.Run(append([]string{"project", "delete", "--confirm"}, args...)...)
+
+				require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+				require.Equal(t, []string{deleteOtherProjectID}, deleted())
+			})
+		}
+	}
+}
+
+// TestProjectDeleteCommand_DefaultsWithoutTypedProject checks that .zcli.yml and an env still name the project if nothing is typed.
+func TestProjectDeleteCommand_DefaultsWithoutTypedProject(t *testing.T) {
+	for _, source := range []string{"config file", "env"} {
+		t.Run(source, func(t *testing.T) {
+			f := newFixture(t)
+			t.Chdir(t.TempDir())
+			if source == "env" {
+				t.Setenv("ZEROPS_PROJECTID", deleteOtherProjectID)
+			} else {
+				require.NoError(t, os.WriteFile(".zcli.yml", []byte("projectId: "+deleteOtherProjectID+"\n"), 0o600))
+			}
+			f.SeedScopedLogin("test-token", pushProjectID)
+			deleted := registerProjectDeleteStubs(f, pushProjectID, deleteOtherProjectID)
+
+			res := f.Run("project", "delete", "--confirm")
+
+			require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+			require.Equal(t, []string{deleteOtherProjectID}, deleted())
 		})
 	}
 }

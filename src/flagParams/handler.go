@@ -7,15 +7,14 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/zeropsio/zcli/src/constants"
-	"github.com/zeropsio/zcli/src/gn"
 )
 
 type ParamsReader interface {
-	IsSet(key string) bool
-	HasSet(keys ...string) bool
-	AllSet(keys ...string) bool
+	IsSet(name string) bool
+	OnCommandLine(name string) bool
 
 	GetString(name string) string
 	GetStringSlice(name string) []string
@@ -28,6 +27,7 @@ var _ ParamsReader = (*Handler)(nil)
 
 type Handler struct {
 	viper                 *viper.Viper
+	flags                 *pflag.FlagSet
 	localZCliYamlFileName string
 }
 
@@ -70,25 +70,25 @@ func (h *Handler) GetLocalZCliYamlFileName() (string, bool) {
 }
 
 func (h *Handler) Bind(cmd *cobra.Command) {
-	_ = h.viper.BindPFlags(cmd.Flags())
+	h.flags = cmd.Flags()
+	_ = h.viper.BindPFlags(h.flags)
 }
 
-func (h *Handler) HasSet(flags ...string) bool {
-	for _, f := range flags {
-		if h.viper.IsSet(f) {
-			return true
-		}
-	}
-	return false
+// OnCommandLine reports whether the flag is typed on the command line, also with an empty value.
+func (h *Handler) OnCommandLine(name string) bool {
+	return h.flags != nil && h.flags.Changed(name)
 }
 
-func (h *Handler) AllSet(flags ...string) bool {
-	for _, f := range flags {
-		if !h.viper.IsSet(f) {
-			return false
-		}
+// key returns the viper key that holds the value of the flag: the command line first, then an env, then a config file, then the flag's default.
+// A config file names a flag in camelCase or kebab-case, an env by its name without dashes (ZEROPS_PROJECTID), and viper keeps the camelCase key apart from the kebab-case flag.
+func (h *Handler) key(name string) string {
+	if h.OnCommandLine(name) {
+		return name
 	}
-	return true
+	if camelCase := kebabCaseToCamelCase(name); h.viper.IsSet(camelCase) {
+		return camelCase
+	}
+	return name
 }
 
 func capitalize(s string) string {
@@ -112,38 +112,22 @@ func kebabCaseToCamelCase(kebab string) string {
 	return camel
 }
 
-func (h *Handler) IsSet(key string) bool {
-	return h.viper.IsSet(key) || h.viper.IsSet(kebabCaseToCamelCase(key))
+func (h *Handler) IsSet(name string) bool {
+	return h.viper.IsSet(h.key(name))
 }
 
 func (h *Handler) GetString(name string) string {
-	value := h.viper.GetString(kebabCaseToCamelCase(name))
-	if !gn.IsZero(value) {
-		return value
-	}
-	return h.viper.GetString(name)
+	return h.viper.GetString(h.key(name))
 }
 
 func (h *Handler) GetStringSlice(name string) []string {
-	value := h.viper.GetStringSlice(kebabCaseToCamelCase(name))
-	if len(value) > 0 {
-		return value
-	}
-	return h.viper.GetStringSlice(name)
+	return h.viper.GetStringSlice(h.key(name))
 }
 
 func (h *Handler) GetInt(name string) int {
-	value := h.viper.GetInt(kebabCaseToCamelCase(name))
-	if !gn.IsZero(value) {
-		return value
-	}
-	return h.viper.GetInt(name)
+	return h.viper.GetInt(h.key(name))
 }
 
 func (h *Handler) GetBool(name string) bool {
-	value := h.viper.GetBool(kebabCaseToCamelCase(name))
-	if !gn.IsZero(value) {
-		return value
-	}
-	return h.viper.GetBool(name)
+	return h.viper.GetBool(h.key(name))
 }
