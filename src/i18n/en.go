@@ -380,7 +380,8 @@ more info: https://docs.zerops.io/references/cli/`,
 	DestructiveOperationConfirmationFailed: "Destructive operation has to be confirmed.",
 
 	// errors
-	ErrorInvalidProjectId:       "Invalid project ID [%s], %s", // values: projectId, message
+	ErrorInvalidProjectId:       "Invalid project ID [%s], %s",                                                                                                  // values: projectId, message
+	ErrorServiceNotInProject:    "Service [%s] is in project [%s], not in the given project [%s]. Pass a service of that project, or leave out the project ID.", // values: service name, its projectId, given projectId
 	ErrorInvalidScopedProjectId: "Invalid ID of the scoped project [%s], select a different project using `zcli scope project` command.",
 	ErrorInvalidServiceId:       "Invalid service ID [%s], %s", // values: serviceId, message
 	ErrorServiceNotFound:        "Service [%s] not found",
