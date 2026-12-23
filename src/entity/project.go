@@ -8,13 +8,13 @@ import (
 )
 
 type Project struct {
-	Id          uuid.ProjectId
-	Name        types.String
-	Mode        enum.ProjectModeEnum
-	OrgId       uuid.ClientId
-	OrgName     types.String
-	Description types.Text
-	Status      enum.ProjectStatusEnum
+	Id          uuid.ProjectId         `json:"id"`
+	Name        types.String           `json:"name"`
+	Mode        enum.ProjectModeEnum   `json:"mode"`
+	OrgId       uuid.ClientId          `json:"orgId"`
+	OrgName     types.String           `json:"orgName"`
+	Description types.Text             `json:"description"`
+	Status      enum.ProjectStatusEnum `json:"status"`
 }
 
 var ProjectFields = entityTemplateFields[Project]()

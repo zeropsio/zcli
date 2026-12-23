@@ -2,8 +2,6 @@ package uxHelpers
 
 import (
 	"context"
-	"fmt"
-	"io"
 
 	"github.com/pkg/errors"
 	"github.com/zeropsio/zcli/src/entity"
@@ -11,6 +9,7 @@ import (
 	"github.com/zeropsio/zcli/src/gn"
 	"github.com/zeropsio/zcli/src/i18n"
 	"github.com/zeropsio/zcli/src/optional"
+	"github.com/zeropsio/zcli/src/printer"
 	"github.com/zeropsio/zcli/src/uxBlock"
 	"github.com/zeropsio/zcli/src/uxBlock/models/selector"
 	"github.com/zeropsio/zcli/src/uxBlock/models/table"
@@ -95,7 +94,7 @@ func PrintProjectSelector(
 func PrintProjectList(
 	ctx context.Context,
 	restApiClient *zeropsRestApiClient.Handler,
-	out io.Writer,
+	out printer.Printer,
 ) error {
 	projects, err := repository.GetAllProjects(ctx, restApiClient)
 	if err != nil {
@@ -104,10 +103,7 @@ func PrintProjectList(
 
 	header, body := createProjectTableRows(projects, false)
 
-	t := table.Render(body, table.WithHeader(header))
-
-	_, err = fmt.Fprintln(out, t)
-	return err
+	return printer.PrintList(out, projects, header, body)
 }
 
 func createProjectTableRows(projects []entity.Project, createNewProject bool) (*table.Row, *table.Body) {

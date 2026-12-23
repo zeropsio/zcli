@@ -15,7 +15,8 @@ const (
 )
 
 type Printer struct {
-	out io.Writer
+	out    io.Writer
+	format Format
 }
 
 func NewPrinter(out io.Writer) Printer {
