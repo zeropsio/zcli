@@ -91,9 +91,9 @@ func TestProjectDeleteCommand_ExplicitProjectBeatsSavedScope(t *testing.T) {
 			wantDelete: deleteOtherProjectID,
 		},
 		{
-			name:       "flag beats positional when both are given",
+			name:       "the same id as argument and flag",
 			scoped:     true,
-			args:       []string{"project", "delete", pushProjectID, "--project-id", deleteOtherProjectID, "--confirm"},
+			args:       []string{"project", "delete", deleteOtherProjectID, "--project-id", deleteOtherProjectID, "--confirm"},
 			wantDelete: deleteOtherProjectID,
 		},
 		{
@@ -180,7 +180,8 @@ func TestProjectDeleteCommand_DefaultsWithoutTypedProject(t *testing.T) {
 	}
 }
 
-// TestProjectDeleteCommand_NoProject checks that nothing is deleted if the typed id is empty or the scoped project no longer exists.
+// TestProjectDeleteCommand_NoProject checks that nothing is deleted if the typed id is empty, the scoped project no longer exists,
+// or the argument and the flag name two different projects.
 func TestProjectDeleteCommand_NoProject(t *testing.T) {
 	const goneProjectID = "G8-hibDHVGa-oSHFNIeXBg"
 	tests := []struct {
@@ -192,6 +193,7 @@ func TestProjectDeleteCommand_NoProject(t *testing.T) {
 		{name: "empty flag", scope: pushProjectID, args: []string{"--project-id", ""}},
 		{name: "empty argument and empty flag", scope: pushProjectID, args: []string{"", "--project-id", ""}},
 		{name: "scoped project is gone", scope: goneProjectID},
+		{name: "argument and flag name two projects", scope: pushProjectID, args: []string{pushProjectID, "--project-id", deleteOtherProjectID}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -202,7 +204,7 @@ func TestProjectDeleteCommand_NoProject(t *testing.T) {
 				f.SeedLogin("test-token")
 			}
 			// The empty id records a request that has lost its project id.
-			deleted := registerProjectDeleteStubs(f, "", pushProjectID)
+			deleted := registerProjectDeleteStubs(f, "", pushProjectID, deleteOtherProjectID)
 			f.HandleJSON("/api/rest/public/project/"+goneProjectID, 404, map[string]any{
 				"error": map[string]any{"code": "projectNotFound", "message": "project not found"},
 			})
