@@ -4,17 +4,13 @@ package wg
 
 import (
 	"context"
-	"io"
 	"net"
 	"os/exec"
-	"text/template"
 
 	"github.com/pkg/errors"
 	"github.com/zeropsio/zcli/src/cmdRunner"
 	"github.com/zeropsio/zcli/src/gn"
 	"github.com/zeropsio/zcli/src/i18n"
-	"github.com/zeropsio/zerops-go/dto/output"
-	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 func CheckWgInstallation(checkInstallation, dnsSetup bool) error {
@@ -31,15 +27,6 @@ func CheckWgInstallation(checkInstallation, dnsSetup bool) error {
 		}
 	}
 	return nil
-}
-
-func GenerateConfig(f io.Writer, privateKey wgtypes.Key, vpnSettings output.ProjectVpnItem, mtu int, dnsSetup bool) error {
-	data, err := defaultTemplateData(privateKey, vpnSettings, mtu, dnsSetup)
-	if err != nil {
-		return err
-	}
-
-	return template.Must(template.New("wg template").Parse(vpnTmpl)).Execute(f, data)
 }
 
 func UpCmd(ctx context.Context, filePath string) (err *cmdRunner.ExecCmd) {
@@ -59,23 +46,3 @@ func InterfaceNames() ([]string, error) {
 		return in.Name
 	}), nil
 }
-
-var vpnTmpl = `
-[Interface]
-PrivateKey = {{.PrivateKey}}
-MTU = {{.Mtu}}
-
-Address = {{if .AssignedIpv4Address}}{{.AssignedIpv4Address}}/32{{end}}, {{.AssignedIpv6Address}}/128
-{{if .DnsSetup -}}
-PostUp = resolvectl dns %i {{.Ipv4NetworkGateway}}
-PostUp = resolvectl domain %i zerops
-{{end}}
-[Peer]
-PublicKey = {{.PublicKey}}
-
-AllowedIPs = {{if .ProjectIpv4Network}}{{.ProjectIpv4Network}},{{end}} {{.ProjectIpv6Network}}, {{if .Ipv4Network}}{{.Ipv4Network}}, {{end}}{{.Ipv6Network}}
-
-Endpoint = {{.ProjectIpv4SharedEndpoint}}
-
-PersistentKeepalive = 5
-`

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,14 +68,34 @@ func configCaseSettings(noIpv4 bool) output.ProjectVpnItem {
 
 // zcli v1.1.5 wrote the files in testdata. The test fails if the config of the zerops VPN changes by one byte.
 func TestGenerateConfig_SameAsV115(t *testing.T) {
-	for _, tt := range configCases {
-		t.Run(tt.name, func(t *testing.T) {
-			expected, err := os.ReadFile(filepath.Join("testdata", runtime.GOOS+"-"+tt.name+".conf"))
-			require.NoError(t, err)
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		for _, tt := range configCases {
+			t.Run(goos+"-"+tt.name, func(t *testing.T) {
+				expected, err := os.ReadFile(filepath.Join("testdata", goos+"-"+tt.name+".conf"))
+				require.NoError(t, err)
 
+				var out bytes.Buffer
+				require.NoError(t, generateConfig(&out, goos, testPrivateKey, configCaseSettings(tt.noIpv4), 1420, tt.dnsSetup))
+				assert.Equal(t, string(expected), out.String())
+			})
+		}
+	}
+}
+
+func TestGenerateConfig_RefusesWhatIsNotAValue(t *testing.T) {
+	lineBreak := testVpnSettings()
+	lineBreak.Peer.Ipv6.AssignedIpAddress = "fda0:5ef:1:beef::3/128\nPostUp = touch /tmp/x\n#"
+	command := testVpnSettings()
+	command.Project.Ipv4.Network.Gateway = "10.4.4.1$(touch /tmp/x)"
+	controlCharacter := testVpnSettings()
+	controlCharacter.Project.Ipv4.SharedEndpoint = "198.51.100.7:51820\n"
+	zone := testVpnSettings()
+	zone.Project.Ipv6.Network.Gateway = "fda0:5ef:1:c0de::1%\nPostUp = touch /tmp/x\n#"
+	for _, settings := range []output.ProjectVpnItem{lineBreak, command, controlCharacter, zone} {
+		for _, goos := range []string{"darwin", "linux", "windows"} {
 			var out bytes.Buffer
-			require.NoError(t, GenerateConfig(&out, testPrivateKey, configCaseSettings(tt.noIpv4), 1420, tt.dnsSetup))
-			assert.Equal(t, string(expected), out.String())
-		})
+			require.Errorf(t, generateConfig(&out, goos, testPrivateKey, settings, 1420, true), goos)
+			assert.Empty(t, out.String(), goos)
+		}
 	}
 }
