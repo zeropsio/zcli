@@ -245,6 +245,7 @@ const (
 	VpnWgQuickIsNotInstalled        = "VpnWgQuickIsNotInstalled"
 	VpnResolveCtlIsNotInstalled     = "VpnResolveCtlIsNotInstalled"
 	VpnWgQuickIsNotInstalledWindows = "VpnWgQuickIsNotInstalledWindows"
+	VpnWgConfigExists               = "VpnWgConfigExists"
 
 	// flags description
 	RegionFlag            = "RegionFlag"

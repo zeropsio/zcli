@@ -17,9 +17,23 @@ func CommandContext(ctx context.Context, cmd string, args ...string) *ExecCmd {
 type ExecCmd struct {
 	*exec.Cmd
 	//nolint:containedctx
-	ctx    context.Context
-	before Func
-	after  Func
+	ctx     context.Context
+	before  Func
+	after   Func
+	display string
+}
+
+// SetDisplay sets the command line that String and errors show instead of the one that runs, for a command wrapped in a script.
+func (e *ExecCmd) SetDisplay(display string) *ExecCmd {
+	e.display = display
+	return e
+}
+
+func (e *ExecCmd) String() string {
+	if e.display != "" {
+		return e.display
+	}
+	return e.Cmd.String()
 }
 
 func (e *ExecCmd) SetBefore(f Func) *ExecCmd {

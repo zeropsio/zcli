@@ -274,6 +274,7 @@ at https://docs.zerops.io/references/cli for further details.`,
 	VpnWgQuickIsNotInstalled:        "wg-quick is not installed, please visit https://www.wireguard.com/install/",
 	VpnResolveCtlIsNotInstalled:     "resolvectl is not installed, please install systemd-resolved or equivalent for your distribution",
 	VpnWgQuickIsNotInstalledWindows: "wireguard is not installed, please visit https://www.wireguard.com/install/",
+	VpnWgConfigExists:               "zcli needs %s for wg-quick, but the file already exists. zcli run as root may have left it there. Move it away, then run the command again.",
 
 	// flags description
 	RegionFlag:            "Choose one of Zerops regions. Use the \"zcli region list\" command to list all Zerops regions.",
