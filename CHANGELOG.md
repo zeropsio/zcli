@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.1.6] - 2026-12-23
+
+### Added
+- `vpn up` can connect a project next to another one: choose CONNECT BOTH in its question, or add `--multi`; the services of such a project have the names `<service>.<zone>.zerops-project` (macOS and Linux)
+- `vpn status` lists the VPNs of this computer and checks each of them; with a project ID or a VPN name its exit code is 0 only if every VPN of that project answers and its names work
+- `vpn up` refuses a project whose IPv4 network another connected VPN already uses, so that the traffic of one project never reaches another
+- the VPN of a project also answers the long names `<service>.<zone>.zerops-project` (macOS and Linux)
+
+### Changed
+- `vpn up` names the connected project in its question, and without a terminal it names the flags that answer it
+- `vpn down` takes a project ID, a VPN name or `--all`, and works without a login
+- `logout` also removes the keys of project VPNs at Zerops, and names a key it could not remove
+- a project's own VPN, made by `--multi`, never waits for a sudo password when there is no terminal to ask on
+- a project's own VPN ends with exit 1 when it does not work, uses MTU 1280 when it is new, and changes its MTU only for a typed `--mtu`
+- on Ubuntu 25.04 and newer, a project's own VPN says what to run when AppArmor blocks wg-quick, as the zerops VPN does
+
+### Fixed
+- `vpn clear` no longer disconnects the VPN of another project, and a key that Zerops no longer has counts as removed
+- `vpn up` no longer waits on Linux for the name of the address that answers its ping
+
 ## [v1.1.5] - 2026-12-22
 
 ### Changed
