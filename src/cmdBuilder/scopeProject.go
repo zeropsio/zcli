@@ -60,14 +60,19 @@ func (p *projectScope) LoadSelectedScope(ctx context.Context, _ *Cmd, cmdData *L
 		return nil
 	}
 
-	projectId, typed := givenProjectId(cmdData)
+	projectId, typed, err := givenProjectId(cmdData)
+	if err != nil {
+		return err
+	}
+
+	var project entity.Project
 
 	// service scope is set - use project from it, an empty project id on the command line decides nothing here
 	if service, filled := cmdData.Service.Get(); filled {
-		if typed && !serviceTyped(cmdData) && projectId != "" && projectId != service.ProjectId.Native() {
+		if typed && projectId != "" && projectId != service.ProjectId.Native() {
 			return errors.New(i18n.T(i18n.ErrorServiceNotInProject, service.Name.Native(), service.ProjectId.Native(), projectId))
 		}
-		project, err := repository.GetProjectById(ctx, cmdData.RestApiClient, service.ProjectId)
+		project, err = repository.GetProjectById(ctx, cmdData.RestApiClient, service.ProjectId)
 		if err != nil {
 			return err
 		}
@@ -101,26 +106,24 @@ func (p *projectScope) LoadSelectedScope(ctx context.Context, _ *Cmd, cmdData *L
 
 // givenProjectId returns the project id from the --project-id flag, the argument, an env or a config file, in this order.
 // An empty value on the command line gives way to a non-empty one there. typed is true if the flag or the argument is on the command line, also when it is empty.
-func givenProjectId(cmdData *LoggedUserCmdData) (projectId string, typed bool) {
+// If the flag and the argument are two different project ids, givenProjectId returns an error.
+func givenProjectId(cmdData *LoggedUserCmdData) (projectId string, typed bool, err error) {
 	projectIds, hasArg := cmdData.Args[ProjectArgName]
 	flagTyped := cmdData.Params.OnCommandLine(ProjectArgName)
 	flagProjectId := cmdData.Params.GetString(ProjectArgName)
+	if flagTyped && flagProjectId != "" && hasArg && projectIds[0] != "" && projectIds[0] != flagProjectId {
+		return "", true, errors.New(i18n.T(i18n.ErrorTwoProjectIds, projectIds[0], flagProjectId))
+	}
 	switch {
 	case flagTyped && flagProjectId != "":
-		return flagProjectId, true
+		return flagProjectId, true, nil
 	case hasArg && projectIds[0] != "":
-		return projectIds[0], true
+		return projectIds[0], true, nil
 	case flagTyped || hasArg:
-		return "", true
+		return "", true, nil
 	default:
-		return flagProjectId, false
+		return flagProjectId, false, nil
 	}
-}
-
-// serviceTyped reports whether a service id or name is on the command line.
-func serviceTyped(cmdData *LoggedUserCmdData) bool {
-	_, hasArg := cmdData.Args[ServiceArgName]
-	return hasArg || cmdData.Params.OnCommandLine(serviceFlagName)
 }
 
 // findProject returns the project with projectId, or the scoped project if projectId is empty.

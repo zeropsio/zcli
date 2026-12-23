@@ -383,6 +383,8 @@ more info: https://docs.zerops.io/references/cli/`,
 	ErrorInvalidProjectId:       "Invalid project ID [%s], %s", // values: projectId, message
 	ErrorEmptyProjectId:         "The project ID is empty. Pass a project ID, or leave it out to use the scoped project.",
 	ErrorEmptyServiceId:         "The service ID or name is empty. Pass a service ID or name, or leave it out to select a service.",
+	ErrorTwoProjectIds:          "Two different project IDs are given, [%s] as the argument and [%s] in --project-id. Pass only one of them.",                             // values: argument, flag
+	ErrorTwoServices:            "Two different services are given, [%s] as the argument and [%s] in --service-id. Pass only one of them.",                                // values: argument, flag
 	ErrorServiceNotInProject:    "Service [%s] is in project [%s], not in the given project [%s]. Pass a service of that project, or leave out the project ID.",           // values: service name, its projectId, given projectId
 	ErrorScopedProjectNotFound:  "The scoped project [%s] no longer exists, so the scope is cleared. Pass a project ID, or save another scope with `zcli scope project`.", // values: projectId
 	ErrorInvalidScopedProjectId: "Invalid ID of the scoped project [%s], select a different project using `zcli scope project` command.",

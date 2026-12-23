@@ -7,7 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v1.1.6] - 2026-12-23
 
 ### Changed
-- a command is refused if the service from `.zcli.yml` or an environment variable is not in the project typed on the command line
+- a command is refused if the command line names two different projects or two different services
+- a command is refused if its service is not in the project typed on the command line
 - an empty project or service ID on the command line is refused if nothing else typed names the target, instead of falling back to the scoped project
 
 ### Fixed

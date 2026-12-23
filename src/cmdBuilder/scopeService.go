@@ -73,6 +73,7 @@ func (s *serviceScope) LoadSelectedScope(ctx context.Context, cmd *Cmd, cmdData 
 	}
 
 	// A non-empty --service-id flag beats the argument, and the argument beats a service id from an env or a config file.
+	// If both the flag and the argument are non-empty, they must name the same service.
 	if serviceId != "" && (flagTyped || !hasArg) {
 		service, err = repository.GetServiceById(
 			ctx,
@@ -91,6 +92,9 @@ func (s *serviceScope) LoadSelectedScope(ctx context.Context, cmd *Cmd, cmdData 
 					),
 				),
 			)
+		}
+		if hasArg && serviceIdOrName[0] != "" && serviceIdOrName[0] != service.Id.Native() && serviceIdOrName[0] != service.Name.Native() {
+			return errors.New(i18n.T(i18n.ErrorTwoServices, serviceIdOrName[0], serviceId))
 		}
 		cmdData.Service = optional.New(service)
 	}

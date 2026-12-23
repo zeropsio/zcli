@@ -351,6 +351,8 @@ const (
 	ErrorInvalidProjectId       = "ErrorInvalidProjectId"
 	ErrorEmptyProjectId         = "ErrorEmptyProjectId"
 	ErrorEmptyServiceId         = "ErrorEmptyServiceId"
+	ErrorTwoProjectIds          = "ErrorTwoProjectIds"
+	ErrorTwoServices            = "ErrorTwoServices"
 	ErrorServiceNotInProject    = "ErrorServiceNotInProject"
 	ErrorScopedProjectNotFound  = "ErrorScopedProjectNotFound"
 	ErrorInvalidScopedProjectId = "ErrorInvalidScopedProjectId"

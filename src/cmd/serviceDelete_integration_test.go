@@ -220,3 +220,33 @@ func TestServiceDeleteCommand_EmptyBesideRealValue(t *testing.T) {
 		})
 	}
 }
+
+// TestServiceDeleteCommand_TwoOnCommandLine checks that the command line names one service and one project.
+func TestServiceDeleteCommand_TwoOnCommandLine(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantDelete []string
+	}{
+		{name: "service of another project", args: []string{deleteOtherServiceID, "--project-id", pushProjectID}},
+		{name: "service of the given project", args: []string{deleteOtherServiceID, "--project-id", deleteOtherProjectID}, wantDelete: []string{deleteOtherServiceID}},
+		{name: "argument and flag name two services", args: []string{pushServiceID, "--service-id", deleteOtherServiceID}},
+		{name: "argument is the name of the flag's service", args: []string{"service-" + deleteOtherServiceID, "--service-id", deleteOtherServiceID}, wantDelete: []string{deleteOtherServiceID}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.SeedLogin("test-token")
+			deleted := registerServiceDeleteStubs(f, []string{pushProjectID, deleteOtherProjectID}, deleteOtherProjectID, pushServiceID, deleteOtherServiceID)
+
+			res := f.Run(append([]string{"service", "delete", "--confirm"}, tt.args...)...)
+
+			if tt.wantDelete == nil {
+				requireNonZeroExit(t, res)
+			} else {
+				require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+			}
+			require.Equal(t, tt.wantDelete, deleted())
+		})
+	}
+}
