@@ -12,18 +12,24 @@ func YesNoPrompt(
 	question string,
 	opts ...prompt.Option,
 ) (bool, error) {
-	choice, err := uxBlock.Run(
+	choice, err := ChoicePrompt(ctx, question, []string{"NO", "YES"}, opts...)
+	return choice == 1, err
+}
+
+// ChoicePrompt returns the index of the chosen answer.
+func ChoicePrompt(
+	ctx context.Context,
+	question string,
+	choices []string,
+	opts ...prompt.Option,
+) (int, error) {
+	return uxBlock.Run(
 		prompt.NewRoot(
 			ctx,
 			question,
-			[]string{"NO", "YES"},
+			choices,
 			opts...,
 		),
 		prompt.GetChoiceCursor,
 	)
-	if err != nil {
-		return false, err
-	}
-
-	return choice == 1, nil
 }

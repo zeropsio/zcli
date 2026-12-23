@@ -8,7 +8,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-func vpnClearCmd() *cmdBuilder.Cmd {
+func vpnClearCmd(h vpnHost) *cmdBuilder.Cmd {
 	return cmdBuilder.NewCmd().
 		Use("clear").
 		Short("Disconnects Zerops VPN, removes registered public key from the project via API and deletes locally stored wg key.").
@@ -20,8 +20,11 @@ func vpnClearCmd() *cmdBuilder.Cmd {
 				return err
 			}
 
-			if vpnDownErr := disconnectVpn(ctx, cmdData.UxBlocks, false, false); vpnDownErr != nil {
-				cmdData.UxBlocks.PrintWarningTextf("vpn down: %s", vpnDownErr)
+			// The zerops VPN of another project stays connected. If its project is unknown, it may be this one.
+			if active := h.zeropsVpn(cmdData.VpnKeys); active.Up && (active.ProjectId == "" || active.ProjectId == project.Id) {
+				if vpnDownErr := disconnectVpn(ctx, cmdData.UxBlocks, false, false); vpnDownErr != nil {
+					cmdData.UxBlocks.PrintWarningTextf("vpn down: %s", vpnDownErr)
+				}
 			}
 
 			if vpnKey, ok := cmdData.CliStorage.Data().ProjectVpnKeyRegistry[project.Id]; ok {

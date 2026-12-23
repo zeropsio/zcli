@@ -13,6 +13,6 @@ func vpnCmd(h vpnHost) *cmdBuilder.Cmd {
 		AddChildrenCmd(vpnUpCmd(h)).
 		AddChildrenCmd(vpnDownCmd()).
 		AddChildrenCmd(vpnConfigCmd()).
-		AddChildrenCmd(vpnClearCmd()).
+		AddChildrenCmd(vpnClearCmd(h)).
 		AddChildrenCmd(vpnKeyCmd())
 }

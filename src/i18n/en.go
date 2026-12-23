@@ -256,12 +256,16 @@ at https://docs.zerops.io/references/cli for further details.`,
 	CmdDescVpnUp: "Connects to the Zerops VPN.",
 	VpnUp:        "VPN connected",
 
-	VpnConfigSaved:           "VPN config saved",
-	VpnPrivateKeyCorrupted:   "VPN private key corrupted, a new one will be created",
-	VpnPrivateKeyCreated:     "VPN private key created",
-	VpnDisconnectionPrompt:   "VPN is active, do you want to disconnect?",
-	VpnDisconnectionPromptNo: "VPN is active, you can disconnect using the 'zcli vpn down' command",
-	VpnCheckingConnection:    "Checking VPN connection",
+	VpnConfigSaved:          "VPN config saved",
+	VpnPrivateKeyCorrupted:  "VPN private key corrupted, a new one will be created",
+	VpnPrivateKeyCreated:    "VPN private key created",
+	VpnActivePrompt:         "VPN of %s is active.\nDisconnect it and connect %s?", // values: connected project, project to connect
+	VpnActiveSamePrompt:     "VPN of %s is active. Connect it again?",
+	VpnActiveNoTerminal:     "VPN of %s is active, and there is no terminal to ask about it. Add --auto-disconnect to disconnect it first.",
+	VpnActiveSameNoTerminal: "VPN of %s is already active. To connect it again, add --auto-disconnect.",
+	VpnUnknownProject:       "an unknown project",
+	VpnProjectById:          "project %s",
+	VpnCheckingConnection:   "Checking VPN connection",
 	VpnPingFailed: fmt.Sprintf("Wireguard adapter was created, but we are not able to establish a connection,"+
 		"this could indicate a problem on our side. Please contact our support team via %s, %s or join our discord %s.", CustomerSupportLink, CustomerSupportEmail, DiscordCommunityLink),
 

@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"context"
+	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -14,8 +16,11 @@ import (
 	"github.com/zeropsio/zcli/src/cmdRunner"
 	"github.com/zeropsio/zcli/src/constants"
 	"github.com/zeropsio/zcli/src/entity"
+	"github.com/zeropsio/zcli/src/entity/repository"
+	"github.com/zeropsio/zcli/src/errorsx"
 	"github.com/zeropsio/zcli/src/file"
 	"github.com/zeropsio/zcli/src/i18n"
+	"github.com/zeropsio/zcli/src/nettools"
 	"github.com/zeropsio/zcli/src/uxBlock"
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
 	"github.com/zeropsio/zcli/src/uxHelpers"
@@ -24,6 +29,7 @@ import (
 	"github.com/zeropsio/zerops-go/dto/input/body"
 	"github.com/zeropsio/zerops-go/dto/input/path"
 	"github.com/zeropsio/zerops-go/dto/output"
+	"github.com/zeropsio/zerops-go/errorCode"
 	"github.com/zeropsio/zerops-go/types"
 	"github.com/zeropsio/zerops-go/types/uuid"
 )
@@ -32,11 +38,13 @@ import (
 // Tests pass their own, so that no test sees a VPN of the computer that runs it.
 type vpnHost struct {
 	interfaceNames func() ([]string, error)
+	interfaceAddrs func() ([]netip.Addr, error)
 }
 
 func newVpnHost() vpnHost {
 	return vpnHost{
 		interfaceNames: wg.InterfaceNames,
+		interfaceAddrs: nettools.InterfaceAddrs,
 	}
 }
 
@@ -44,6 +52,62 @@ func newVpnHost() vpnHost {
 func (h vpnHost) zeropsUp() (bool, error) {
 	names, err := h.interfaceNames()
 	return slices.Contains(names, constants.WgInterfaceName), err
+}
+
+// zeropsVpn is what this computer knows about the zerops VPN without asking the API.
+type zeropsVpn struct {
+	Up bool
+	// ProjectId is empty if the project is unknown.
+	ProjectId   uuid.ProjectId
+	ProjectName string
+}
+
+// zeropsVpn finds the project whose saved key is in the config of the connected zerops VPN, also if an older zcli connected it.
+// The config counts only if this computer holds an address from it, because vpn config writes over the file of a connected VPN without connecting.
+func (h vpnHost) zeropsVpn(keys map[uuid.ProjectId]entity.VpnKey) zeropsVpn {
+	up, err := h.zeropsUp()
+	if err != nil || !up {
+		return zeropsVpn{}
+	}
+	z := zeropsVpn{Up: true}
+	dir, ok := constants.ExistingWgConfigDir()
+	addrs, err := h.interfaceAddrs()
+	if !ok || err != nil {
+		return z
+	}
+	key, connected := wg.ConnectedKey(filepath.Join(dir, constants.WgConfigFile), addrs)
+	if !connected {
+		return z
+	}
+	for id, vpnKey := range keys {
+		if vpnKey.Key == key.String() {
+			z.ProjectId, z.ProjectName = id, vpnKey.ProjectName
+		}
+	}
+	return z
+}
+
+// zeropsVpnNamed is zeropsVpn with the name of the project from the API, if an older zcli saved the key without it.
+func (h vpnHost) zeropsVpnNamed(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData) zeropsVpn {
+	z := h.zeropsVpn(cmdData.CliStorage.Data().ProjectVpnKeyRegistry)
+	if z.ProjectId != "" && z.ProjectName == "" {
+		if project, err := repository.GetProjectById(ctx, cmdData.RestApiClient, z.ProjectId); err == nil {
+			z.ProjectName = project.Name.Native()
+		}
+	}
+	return z
+}
+
+// projectName names the project of the zerops VPN for a person.
+func (z zeropsVpn) projectName() string {
+	switch {
+	case z.ProjectName != "":
+		return z.ProjectName
+	case z.ProjectId != "":
+		return i18n.T(i18n.VpnProjectById, z.ProjectId.Native())
+	default:
+		return i18n.T(i18n.VpnUnknownProject)
+	}
 }
 
 // postProjectVpn registers the key and returns the VPN setup. The API asks for sudo mode only for a new key.
@@ -69,6 +133,7 @@ func postProjectVpn(
 	return vpnSettings, err
 }
 
+// deleteProjectVpn removes the key at Zerops. A key that Zerops does not have counts as removed.
 func deleteProjectVpn(ctx context.Context, restApiClient *zeropsRestApiClient.Handler, projectId uuid.ProjectId, publicKey wgtypes.Key) error {
 	response, err := restApiClient.DeleteProjectVpn(
 		ctx,
@@ -78,7 +143,10 @@ func deleteProjectVpn(ctx context.Context, restApiClient *zeropsRestApiClient.Ha
 	if err != nil {
 		return err
 	}
-	return response.Err()
+	if err := response.Err(); err != nil && !errorsx.Is(err, errorsx.ErrorCode(errorCode.VpnPublicKeyNotFound)) {
+		return err
+	}
+	return nil
 }
 
 func getOrCreatePrivateVpnKey(projectId uuid.ProjectId, cmdData *cmdBuilder.LoggedUserCmdData) (wgtypes.Key, error) {
@@ -104,15 +172,16 @@ func createPrivateVpnKey(uxBlocks uxBlock.UxBlocks) (wgtypes.Key, error) {
 	return vpnKey, nil
 }
 
-func saveVpnKey(cmdData *cmdBuilder.LoggedUserCmdData, projectId uuid.ProjectId, privateKey wgtypes.Key) error {
+func saveVpnKey(cmdData *cmdBuilder.LoggedUserCmdData, project entity.Project, privateKey wgtypes.Key) error {
 	_, err := cmdData.CliStorage.Update(func(data cliStorage.Data) cliStorage.Data {
 		if data.ProjectVpnKeyRegistry == nil {
 			data.ProjectVpnKeyRegistry = make(map[uuid.ProjectId]entity.VpnKey)
 		}
-		data.ProjectVpnKeyRegistry[projectId] = entity.VpnKey{
-			ProjectId: projectId,
-			Key:       privateKey.String(),
-			CreatedAt: time.Now(),
+		data.ProjectVpnKeyRegistry[project.Id] = entity.VpnKey{
+			ProjectId:   project.Id,
+			ProjectName: project.Name.Native(),
+			Key:         privateKey.String(),
+			CreatedAt:   time.Now(),
 		}
 
 		return data

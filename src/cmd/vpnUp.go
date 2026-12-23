@@ -4,11 +4,15 @@ import (
 	"context"
 	"os"
 
+	"github.com/pkg/errors"
+
 	"github.com/zeropsio/zcli/src/cmdBuilder"
 	"github.com/zeropsio/zcli/src/constants"
+	"github.com/zeropsio/zcli/src/entity"
 	"github.com/zeropsio/zcli/src/file"
 	"github.com/zeropsio/zcli/src/i18n"
 	"github.com/zeropsio/zcli/src/nettools"
+	"github.com/zeropsio/zcli/src/terminal"
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
 	"github.com/zeropsio/zcli/src/uxHelpers"
 	"github.com/zeropsio/zcli/src/wg"
@@ -54,26 +58,18 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 				return err
 			}
 			if vpnActive {
-				if cmdData.Params.GetBool(vpnFlagAutoDisconnect) {
-					if err := disconnectVpn(ctx, uxBlocks, dnsSetup, checkInstallation); err != nil {
+				answer := vpnAnswerDisconnect
+				if !cmdData.Params.GetBool(vpnFlagAutoDisconnect) {
+					if answer, err = h.askAboutActiveVpn(ctx, cmdData, project); err != nil {
 						return err
 					}
-				} else {
-					confirmed, err := uxHelpers.YesNoPrompt(
-						ctx,
-						"VPN is active, do you want to disconnect?",
-					)
-					if err != nil {
-						return err
-					}
-					if !confirmed {
-						cmdData.UxBlocks.PrintInfoText("VPN is still connected")
-						return nil
-					}
-
-					if err := disconnectVpn(ctx, uxBlocks, dnsSetup, checkInstallation); err != nil {
-						return err
-					}
+				}
+				if answer == vpnAnswerStay {
+					cmdData.UxBlocks.PrintInfoText("VPN is still connected")
+					return nil
+				}
+				if err := disconnectVpn(ctx, uxBlocks, dnsSetup, checkInstallation); err != nil {
+					return err
 				}
 			}
 
@@ -106,7 +102,7 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 
 			uxBlocks.PrintInfo(styles.InfoWithValueLine(i18n.T(i18n.VpnConfigSaved), filePath))
 
-			if err := saveVpnKey(cmdData, project.Id, privateKey); err != nil {
+			if err := saveVpnKey(cmdData, project, privateKey); err != nil {
 				return err
 			}
 
@@ -125,4 +121,27 @@ func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 
 			return nil
 		})
+}
+
+// The answers of askAboutActiveVpn, by their place in the dialog. NO and YES keep their places, so the keys that people press by habit do the same as before.
+const (
+	vpnAnswerStay = iota
+	vpnAnswerDisconnect
+)
+
+// askAboutActiveVpn asks what to do with the connected zerops VPN before the project is connected.
+func (h vpnHost) askAboutActiveVpn(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData, project entity.Project) (int, error) {
+	active := h.zeropsVpnNamed(ctx, cmdData)
+	activeName := active.projectName()
+
+	question := i18n.T(i18n.VpnActivePrompt, activeName, project.Name.Native())
+	noTerminal := i18n.T(i18n.VpnActiveNoTerminal, activeName)
+	if active.ProjectId == project.Id {
+		question = i18n.T(i18n.VpnActiveSamePrompt, activeName)
+		noTerminal = i18n.T(i18n.VpnActiveSameNoTerminal, activeName)
+	}
+	if !terminal.IsTerminal() {
+		return vpnAnswerStay, errors.New(noTerminal)
+	}
+	return uxHelpers.ChoicePrompt(ctx, question, []string{"NO", "YES"})
 }

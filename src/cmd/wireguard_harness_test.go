@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,9 +75,36 @@ func newFakeWireGuard(t *testing.T, dir string) *fakeWireGuard {
 	return w
 }
 
-// host lists the interfaces that the fake wg-quick started.
+// host lists the interfaces that the fake wg-quick started, and their addresses.
 func (w *fakeWireGuard) host() vpnHost {
-	return vpnHost{interfaceNames: w.up}
+	return vpnHost{
+		interfaceNames: w.up,
+		interfaceAddrs: w.addrs,
+	}
+}
+
+// addrs lists the addresses of the interfaces that are up, from their config files.
+func (w *fakeWireGuard) addrs() ([]netip.Addr, error) {
+	var addrs []netip.Addr
+	for _, name := range w.Up() {
+		path := filepath.Join(filepath.Dir(w.ConfigPath), name+".conf")
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		for line := range strings.Lines(string(b)) {
+			value, ok := strings.CutPrefix(line, "Address = ")
+			if !ok {
+				continue
+			}
+			for item := range strings.SplitSeq(value, ",") {
+				if prefix, err := netip.ParsePrefix(strings.TrimSpace(item)); err == nil {
+					addrs = append(addrs, prefix.Addr())
+				}
+			}
+		}
+	}
+	return addrs, nil
 }
 
 // requireShell skips a test that runs the fake wg-quick, which is a shell script.

@@ -85,6 +85,6 @@ func vpnConfigCmd() *cmdBuilder.Cmd {
 				uxBlocks.PrintInfo(styles.InfoWithValueLine(i18n.T(i18n.VpnConfigSaved), filePath))
 			}
 
-			return saveVpnKey(cmdData, project.Id, privateKey)
+			return saveVpnKey(cmdData, project, privateKey)
 		})
 }

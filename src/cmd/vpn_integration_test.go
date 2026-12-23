@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"sync"
@@ -18,34 +19,53 @@ import (
 
 const (
 	vpnProjectID  = "Vb8nQ2xRk4sTzL7mPq1wYa"
+	vpnProjectID2 = "Kq7wN3zXp5RtY2mLb8vCdE"
 	vpnClientID   = "Hc3kW9pLm2QxT7vZr5nB1g"
 	vpnPrivateKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
 )
 
-// vpnServer answers the project and its VPN endpoints, and keeps the public keys registered at the project.
+// vpnServer answers a project and its VPN endpoints, and keeps the public keys registered at the project.
+// Like Zerops, it gives each key an address of its own.
 type vpnServer struct {
-	lock     sync.Mutex
-	requests []string
-	keys     map[string]bool
+	lock    sync.Mutex
+	network int
+	// ipv4Network is the number of the IPv4 networks, if they are not those of network.
+	ipv4Network int
+	requests    []string
+	keys        map[string]int
+	refusal     func(w http.ResponseWriter)
+}
+
+// Refuse makes every later DELETE of a key fail with the given error code.
+func (s *vpnServer) Refuse(status int, code string) {
+	s.refusal = func(w http.ResponseWriter) {
+		writeJSON(w, status, map[string]any{"error": map[string]any{"code": code, "message": code}})
+	}
 }
 
 func (f *fixture) handleVpnProject() *vpnServer {
-	s := &vpnServer{keys: map[string]bool{}}
+	return f.handleVpnProjectIn(vpnProjectID, 1)
+}
+
+// handleVpnProjectIn answers the project with the given ID in its own networks, numbered by network.
+func (f *fixture) handleVpnProjectIn(projectID string, network int) *vpnServer {
+	s := &vpnServer{keys: map[string]int{}, network: network, ipv4Network: network}
 	f.HandleJSON(
-		"/api/rest/public/project/"+vpnProjectID,
+		"/api/rest/public/project/"+projectID,
 		http.StatusOK,
 		map[string]any{
-			"id":         vpnProjectID,
+			"id":         projectID,
 			"clientId":   vpnClientID,
-			"name":       "vpn-project",
+			"name":       fmt.Sprintf("vpn-project-%d", network),
 			"mode":       "LIGHT",
 			"status":     "ACTIVE",
 			"created":    "2024-01-01T00:00:00.000Z",
 			"lastUpdate": "2024-01-01T00:00:00.000Z",
 			"tagList":    []string{},
+			"publicZone": fmt.Sprintf("zone%d.prg1.zerops.app", network),
 		},
 	)
-	f.Mux.HandleFunc("/api/rest/public/project/"+vpnProjectID+"/vpn", func(w http.ResponseWriter, r *http.Request) {
+	f.Mux.HandleFunc("/api/rest/public/project/"+projectID+"/vpn", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			PublicKey string `json:"publicKey"`
 		}
@@ -58,9 +78,15 @@ func (f *fixture) handleVpnProject() *vpnServer {
 		s.requests = append(s.requests, r.Method+" "+in.PublicKey)
 		switch r.Method {
 		case http.MethodPost:
-			s.keys[in.PublicKey] = true
-			writeJSON(w, http.StatusOK, vpnSettingsBody())
+			if _, ok := s.keys[in.PublicKey]; !ok {
+				s.keys[in.PublicKey] = len(s.keys) + 3
+			}
+			writeJSON(w, http.StatusOK, vpnSettingsBody(s.network, s.ipv4Network, s.keys[in.PublicKey]))
 		case http.MethodDelete:
+			if s.refusal != nil {
+				s.refusal(w)
+				return
+			}
 			delete(s.keys, in.PublicKey)
 			writeJSON(w, http.StatusOK, map[string]any{"success": true})
 		default:
@@ -76,17 +102,18 @@ func (s *vpnServer) Requests() []string {
 	return append([]string(nil), s.requests...)
 }
 
-func vpnSettingsBody() map[string]any {
+// vpnSettingsBody is what Zerops answers for a key. Project n has its services in 10.4.4n.0/22 and its VPN clients in the next block.
+func vpnSettingsBody(n, ipv4n, address int) map[string]any {
 	return map[string]any{
 		"project": map[string]any{
 			"publicKey": "c2VydmVyLXB1YmxpYy1rZXktZm9yLXRlc3RzLW9ubHk=",
 			"ipv4": map[string]any{
-				"network":        map[string]any{"network": "10.4.4.0/22", "gateway": "10.4.4.1"},
+				"network":        map[string]any{"network": fmt.Sprintf("10.4.%d.0/22", 4*ipv4n), "gateway": fmt.Sprintf("10.4.%d.1", 4*ipv4n)},
 				"sharedEndpoint": "198.51.100.7:51820",
 				"endpoint":       "198.51.100.7:51820",
 			},
 			"ipv6": map[string]any{
-				"network":        map[string]any{"network": "fda0:5ef:1:c0de::/64", "gateway": "fda0:5ef:1:c0de::1"},
+				"network":        map[string]any{"network": fmt.Sprintf("fda0:5ef:%d:c0de::/64", n), "gateway": fmt.Sprintf("fda0:5ef:%d:c0de::1", n)},
 				"sharedEndpoint": "",
 				"endpoint":       "",
 			},
@@ -94,12 +121,12 @@ func vpnSettingsBody() map[string]any {
 		"peer": map[string]any{
 			"publicKey": "",
 			"ipv4": map[string]any{
-				"network":           map[string]any{"network": "10.4.8.0/22", "gateway": "10.4.8.1"},
-				"assignedIpAddress": "10.4.8.3",
+				"network":           map[string]any{"network": fmt.Sprintf("10.4.%d.0/22", 4*ipv4n+4), "gateway": fmt.Sprintf("10.4.%d.1", 4*ipv4n+4)},
+				"assignedIpAddress": fmt.Sprintf("10.4.%d.%d", 4*ipv4n+4, address),
 			},
 			"ipv6": map[string]any{
-				"network":           map[string]any{"network": "fda0:5ef:1:beef::/64", "gateway": "fda0:5ef:1:beef::1"},
-				"assignedIpAddress": "fda0:5ef:1:beef::3",
+				"network":           map[string]any{"network": fmt.Sprintf("fda0:5ef:%d:beef::/64", n), "gateway": fmt.Sprintf("fda0:5ef:%d:beef::1", n)},
+				"assignedIpAddress": fmt.Sprintf("fda0:5ef:%d:beef::%d", n, address),
 			},
 			"setup":        "",
 			"setupLinux":   "",
@@ -182,7 +209,7 @@ func TestVpnUp_AsksBeforeDisconnectingTheActiveVpn(t *testing.T) {
 	res := f.Run("vpn", "up", "--project-id", vpnProjectID)
 
 	assert.Equal(t, 1, res.ExitCode)
-	assert.Contains(t, res.Stderr, "allowed only in interactive terminal")
+	assert.Contains(t, res.Stderr, "there is no terminal to ask about it")
 	assert.Empty(t, server.Requests())
 	assert.Empty(t, f.Wg.Calls())
 	assert.Equal(t, []string{"zerops"}, f.Wg.Up())
@@ -267,9 +294,44 @@ func TestVpnClear_RemovesTheKeyAlsoWithoutVpn(t *testing.T) {
 	res := f.Run("vpn", "clear", "--project-id", vpnProjectID)
 
 	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
-	assert.Contains(t, res.Stderr, "vpn down:")
+	assert.Empty(t, f.Wg.Calls())
 	assert.Equal(t, []string{"DELETE " + publicKeyOf(t, vpnPrivateKey)}, server.Requests())
 	assert.Empty(t, f.LoadStorage().ProjectVpnKeyRegistry)
+}
+
+func TestVpnClear_LeavesTheVpnOfAnotherProject(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleVpnProject()
+	other := f.handleVpnProjectIn(vpnProjectID2, 2)
+	f.SeedLogin("personal")
+	require.Equal(t, 0, f.Run("vpn", "config", "--project-id", vpnProjectID2, "--output", t.TempDir()+"/other.conf").ExitCode)
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-vpn-test").ExitCode)
+
+	res := f.Run("vpn", "clear", "--project-id", vpnProjectID2)
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Equal(t, []string{"zerops"}, f.Wg.Up())
+	assert.Len(t, other.Requests(), 2)
+	assert.NotContains(t, f.LoadStorage().ProjectVpnKeyRegistry, uuid.ProjectId(vpnProjectID2))
+	assert.Contains(t, f.LoadStorage().ProjectVpnKeyRegistry, uuid.ProjectId(vpnProjectID))
+}
+
+func TestVpnUp_NamesTheConnectedProject(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleVpnProject()
+	f.handleVpnProjectIn(vpnProjectID2, 2)
+	f.SeedLogin("personal")
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-vpn-test").ExitCode)
+
+	other := f.Run("vpn", "up", "--project-id", vpnProjectID2)
+	same := f.Run("vpn", "up", "--project-id", vpnProjectID)
+
+	assert.Equal(t, 1, other.ExitCode)
+	assert.Contains(t, other.Stderr, "VPN of vpn-project-1 is active, and there is no terminal to ask about it. Add --auto-disconnect")
+	assert.Equal(t, 1, same.ExitCode)
+	assert.Contains(t, same.Stderr, "VPN of vpn-project-1 is already active. To connect it again, add --auto-disconnect.")
 }
 
 func TestVpnConfig_WritesTheFileWithoutConnecting(t *testing.T) {
