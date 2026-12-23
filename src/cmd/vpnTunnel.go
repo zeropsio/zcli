@@ -249,7 +249,7 @@ func (h vpnHost) tunnelUp(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmd
 
 	addrs, _ := h.interfaceAddrs()
 	reconnect := hasAddressIn(addrs, string(vpnSettings.Peer.Ipv6.Network.Network))
-	if _, err := cmdRunner.Run(wg.UpCmd(ctx, tunnel.Path())); err != nil {
+	if err := tunnelWgQuick(ctx, wg.UpCmd(ctx, tunnel.Path())); err != nil {
 		return err
 	}
 	if reconnect {
@@ -495,7 +495,7 @@ func disconnectTunnel(ctx context.Context, uxBlocks uxBlock.UxBlocks, t wg.Tunne
 	// An empty config runs no PostDown, so the DNS entry of the tunnel goes with CleanupCmd. Its failure leaves only an entry without a server.
 	if info, err := os.Stat(t.Path()); t.ProjectId == "" && err == nil && info.Size() == 0 {
 		if cleanup := wg.CleanupCmd(ctx, t.Name); wg.EmptyDownLeavesDns && cleanup != nil {
-			_, _ = cmdRunner.Run(cleanup)
+			_ = tunnelWgQuick(ctx, cleanup)
 		}
 		return t.Forget()
 	}
@@ -507,7 +507,12 @@ func tunnelWgQuickDown(ctx context.Context, t wg.Tunnel) error {
 	if err := ensureConfigFile(t.Path()); err != nil {
 		return err
 	}
-	_, err := cmdRunner.Run(wg.DownCmd(ctx, t.Path(), t.Name))
+	return tunnelWgQuick(ctx, wg.DownCmd(ctx, t.Path(), t.Name))
+}
+
+// tunnelWgQuick runs a root command of a tunnel. A program without a terminal often starts tunnels, so sudo must not wait for a password that nobody can type.
+func tunnelWgQuick(ctx context.Context, c *cmdRunner.ExecCmd) error {
+	_, err := cmdRunner.Run(wg.WithoutPasswordWait(ctx, c))
 	return err
 }
 
@@ -517,7 +522,7 @@ func cleanUpDeadTunnel(ctx context.Context, t wg.Tunnel) error {
 	if !t.Dead || cleanup == nil {
 		return nil
 	}
-	if _, err := cmdRunner.Run(cleanup); err != nil {
+	if err := tunnelWgQuick(ctx, cleanup); err != nil {
 		return errors.New(i18n.T(i18n.VpnTunnelDownFailed, tunnelLabel(t), err))
 	}
 	return nil

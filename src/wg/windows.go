@@ -153,3 +153,8 @@ func formatArgumentList(args ...string) string {
 func quote(in string) string {
 	return `"` + in + `"`
 }
+
+// WithoutPasswordWait returns the command as it is, because Windows asks in a window of its own.
+func WithoutPasswordWait(_ context.Context, c *cmdRunner.ExecCmd) *cmdRunner.ExecCmd {
+	return c
+}
