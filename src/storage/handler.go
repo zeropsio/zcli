@@ -2,13 +2,14 @@ package storage
 
 import (
 	"encoding/json"
+	"io"
 	"os"
-	"path/filepath"
 	"sync"
 
 	"github.com/gofrs/flock"
 	"github.com/pkg/errors"
 
+	"github.com/zeropsio/zcli/src/file"
 	"github.com/zeropsio/zcli/src/i18n"
 )
 
@@ -156,33 +157,8 @@ func (h *Handler[T]) read() (T, error) {
 }
 
 // save expects the caller to hold the exclusive file lock.
-// The rename replaces the file atomically, so a reader never finds the file missing or half written.
-func (h *Handler[T]) save(data T) (err error) {
-	f, err := os.CreateTemp(filepath.Dir(h.config.FilePath), filepath.Base(h.config.FilePath)+".*.tmp")
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	defer func() {
-		if err != nil {
-			_ = f.Close()
-			_ = os.Remove(f.Name())
-		}
-	}()
-
-	if err := os.Chmod(f.Name(), h.config.FileMode); err != nil {
-		return errors.WithStack(err)
-	}
-	if err := json.NewEncoder(f).Encode(data); err != nil {
-		return errors.WithStack(err)
-	}
-	if err := f.Sync(); err != nil {
-		return errors.WithStack(err)
-	}
-	if err := f.Close(); err != nil {
-		return errors.WithStack(err)
-	}
-	if err := rename(f.Name(), h.config.FilePath); err != nil {
-		return errors.WithStack(err)
-	}
-	return nil
+func (h *Handler[T]) save(data T) error {
+	return file.Replace(h.config.FilePath, h.config.FileMode, func(f io.Writer) error {
+		return errors.WithStack(json.NewEncoder(f).Encode(data))
+	})
 }

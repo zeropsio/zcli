@@ -1,6 +1,6 @@
 //go:build !windows
 
-package storage
+package file
 
 import "os"
 
