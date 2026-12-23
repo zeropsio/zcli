@@ -349,7 +349,10 @@ const (
 
 	// errors
 	ErrorInvalidProjectId       = "ErrorInvalidProjectId"
+	ErrorEmptyProjectId         = "ErrorEmptyProjectId"
+	ErrorEmptyServiceId         = "ErrorEmptyServiceId"
 	ErrorServiceNotInProject    = "ErrorServiceNotInProject"
+	ErrorScopedProjectNotFound  = "ErrorScopedProjectNotFound"
 	ErrorInvalidScopedProjectId = "ErrorInvalidScopedProjectId"
 	ErrorInvalidServiceId       = "ErrorInvalidServiceId"
 	ErrorServiceNotFound        = "ErrorServiceNotFound"

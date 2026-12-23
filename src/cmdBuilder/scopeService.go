@@ -3,6 +3,7 @@ package cmdBuilder
 import (
 	"context"
 
+	"github.com/pkg/errors"
 	"github.com/zeropsio/zcli/src/entity"
 	"github.com/zeropsio/zcli/src/entity/repository"
 	"github.com/zeropsio/zcli/src/errorsx"
@@ -63,9 +64,16 @@ func (s *serviceScope) LoadSelectedScope(ctx context.Context, cmd *Cmd, cmdData 
 	var service entity.Service
 	var err error
 
-	// The --service-id flag beats the argument, and the argument beats a service id from an env or a config file.
-	_, hasArg := cmdData.Args[ServiceArgName]
-	if serviceId := cmdData.Params.GetString(serviceFlagName); serviceId != "" && (!hasArg || cmdData.Params.OnCommandLine(serviceFlagName)) {
+	serviceId := cmdData.Params.GetString(serviceFlagName)
+	serviceIdOrName, hasArg := cmdData.Args[ServiceArgName]
+	flagTyped := cmdData.Params.OnCommandLine(serviceFlagName)
+	// An empty value on the command line gives way to a non-empty one there, and is refused if it is the only one.
+	if (flagTyped || hasArg) && (!flagTyped || serviceId == "") && (!hasArg || serviceIdOrName[0] == "") {
+		return errors.New(i18n.T(i18n.ErrorEmptyServiceId))
+	}
+
+	// A non-empty --service-id flag beats the argument, and the argument beats a service id from an env or a config file.
+	if serviceId != "" && (flagTyped || !hasArg) {
 		service, err = repository.GetServiceById(
 			ctx,
 			cmdData.RestApiClient,
@@ -88,9 +96,8 @@ func (s *serviceScope) LoadSelectedScope(ctx context.Context, cmd *Cmd, cmdData 
 	}
 
 	// try to find by serviceId
-	if serviceIdOrName, exists := cmdData.Args[ServiceArgName]; exists && !cmdData.Service.Filled() && len(serviceIdOrName[0]) == 22 {
-		serviceId := uuid.ServiceStackId(serviceIdOrName[0])
-		service, err = repository.GetServiceById(ctx, cmdData.RestApiClient, serviceId)
+	if hasArg && !cmdData.Service.Filled() && len(serviceIdOrName[0]) == 22 {
+		service, err = repository.GetServiceById(ctx, cmdData.RestApiClient, uuid.ServiceStackId(serviceIdOrName[0]))
 		if err != nil {
 			return err
 		}
@@ -103,7 +110,7 @@ func (s *serviceScope) LoadSelectedScope(ctx context.Context, cmd *Cmd, cmdData 
 	}
 	project := cmdData.Project.Some()
 
-	if serviceIdOrName, exists := cmdData.Args[ServiceArgName]; exists && !cmdData.Service.Filled() {
+	if hasArg && !cmdData.Service.Filled() {
 		service, err = repository.GetServiceByIdOrName(ctx, cmdData.RestApiClient, project.Id, serviceIdOrName[0])
 		if err != nil {
 			return err
@@ -113,7 +120,8 @@ func (s *serviceScope) LoadSelectedScope(ctx context.Context, cmd *Cmd, cmdData 
 
 	// interactive selector of service
 	if !cmdData.Service.Filled() {
-		selectedService, err := uxHelpers.PrintServiceSelector(
+		var selectedService optional.Null[entity.Service]
+		selectedService, err = uxHelpers.PrintServiceSelector(
 			ctx,
 			cmdData.RestApiClient,
 			project,
@@ -136,12 +144,6 @@ func (s *serviceScope) LoadSelectedScope(ctx context.Context, cmd *Cmd, cmdData 
 	}
 
 	cmdData.UxBlocks.PrintInfo(styles.InfoWithValueLine(i18n.T(i18n.SelectedService), service.Name.String()))
-
-	if !cmdData.Project.Filled() {
-		if err := s.parent.LoadSelectedScope(ctx, cmd, cmdData); err != nil {
-			return err
-		}
-	}
 
 	return nil
 }

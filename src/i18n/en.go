@@ -373,15 +373,18 @@ more info: https://docs.zerops.io/references/cli/`,
 	SelectedProject:         "Selected project",
 	SelectedService:         "Selected service",
 	ScopedProject:           "Scoped project",
-	ScopedProjectNotFound:   "Scoped project wasn't found, select a different project using `zcli scope project` command.",
+	ScopedProjectNotFound:   "The scoped project [%s] no longer exists, so the scope is cleared.", // values: projectId
 	PreviouslyScopedProject: "Previously scoped project",
 	ScopeReset:              "Scope was reset",
 
 	DestructiveOperationConfirmationFailed: "Destructive operation has to be confirmed.",
 
 	// errors
-	ErrorInvalidProjectId:       "Invalid project ID [%s], %s",                                                                                                  // values: projectId, message
-	ErrorServiceNotInProject:    "Service [%s] is in project [%s], not in the given project [%s]. Pass a service of that project, or leave out the project ID.", // values: service name, its projectId, given projectId
+	ErrorInvalidProjectId:       "Invalid project ID [%s], %s", // values: projectId, message
+	ErrorEmptyProjectId:         "The project ID is empty. Pass a project ID, or leave it out to use the scoped project.",
+	ErrorEmptyServiceId:         "The service ID or name is empty. Pass a service ID or name, or leave it out to select a service.",
+	ErrorServiceNotInProject:    "Service [%s] is in project [%s], not in the given project [%s]. Pass a service of that project, or leave out the project ID.",           // values: service name, its projectId, given projectId
+	ErrorScopedProjectNotFound:  "The scoped project [%s] no longer exists, so the scope is cleared. Pass a project ID, or save another scope with `zcli scope project`.", // values: projectId
 	ErrorInvalidScopedProjectId: "Invalid ID of the scoped project [%s], select a different project using `zcli scope project` command.",
 	ErrorInvalidServiceId:       "Invalid service ID [%s], %s", // values: serviceId, message
 	ErrorServiceNotFound:        "Service [%s] not found",

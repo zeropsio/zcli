@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -135,4 +136,87 @@ func TestServiceDeleteCommand_TypedProjectBeatsDefaultService(t *testing.T) {
 
 	requireNonZeroExit(t, res)
 	require.Empty(t, deleted())
+}
+
+// TestServiceDeleteCommand_NoService checks that nothing is deleted if the typed service is empty or a lookup fails.
+// Each case also serves the empty service id, which records a request that has lost its service id.
+func TestServiceDeleteCommand_NoService(t *testing.T) {
+	serverError := map[string]any{"error": map[string]any{"code": "internalServerError", "message": "internal server error"}}
+	tests := []struct {
+		name  string
+		args  []string
+		stubs func(f *fixture) func() []string
+	}{
+		{
+			name: "empty argument",
+			args: []string{""},
+			stubs: func(f *fixture) func() []string {
+				return registerServiceDeleteStubs(f, []string{pushProjectID}, pushProjectID, "", pushServiceID)
+			},
+		},
+		{
+			name: "empty argument and empty flag",
+			args: []string{"", "--service-id", ""},
+			stubs: func(f *fixture) func() []string {
+				return registerServiceDeleteStubs(f, []string{pushProjectID}, pushProjectID, "", pushServiceID)
+			},
+		},
+		{
+			name: "empty project id next to a service name",
+			args: []string{"service-" + pushServiceID, "--project-id", ""},
+			stubs: func(f *fixture) func() []string {
+				return registerServiceDeleteStubs(f, []string{pushProjectID}, pushProjectID, "", pushServiceID)
+			},
+		},
+		{
+			name: "the lookup of a service name fails",
+			args: []string{"app"},
+			stubs: func(f *fixture) func() []string {
+				f.HandleJSON("/api/rest/public/service-stack/app", 500, serverError)
+				return registerServiceDeleteStubs(f, []string{pushProjectID}, pushProjectID, "", pushServiceID)
+			},
+		},
+		{
+			name: "the lookup of the service's project fails",
+			args: []string{deleteOtherServiceID},
+			stubs: func(f *fixture) func() []string {
+				f.HandleJSON("/api/rest/public/project/"+deleteOtherProjectID, 500, serverError)
+				return registerServiceDeleteStubs(f, []string{pushProjectID}, deleteOtherProjectID, "", deleteOtherServiceID)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			t.Chdir(t.TempDir())
+			f.SeedScopedLogin("test-token", pushProjectID)
+			deleted := tt.stubs(f)
+
+			res := f.Run(append([]string{"service", "delete", "--confirm"}, tt.args...)...)
+
+			requireNonZeroExit(t, res)
+			require.Empty(t, deleted())
+		})
+	}
+}
+
+// TestServiceDeleteCommand_EmptyBesideRealValue checks that an empty value on the command line gives way to a real one there, since it decides nothing.
+func TestServiceDeleteCommand_EmptyBesideRealValue(t *testing.T) {
+	for _, args := range [][]string{
+		{deleteOtherServiceID, "--service-id", ""},
+		{"", "--service-id", deleteOtherServiceID},
+		{deleteOtherServiceID, "--project-id", ""},
+		{"--service-id", deleteOtherServiceID, "--project-id", ""},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			f := newFixture(t)
+			f.SeedScopedLogin("test-token", pushProjectID)
+			deleted := registerServiceDeleteStubs(f, []string{pushProjectID}, pushProjectID, "", pushServiceID, deleteOtherServiceID)
+
+			res := f.Run(append([]string{"service", "delete", "--confirm"}, args...)...)
+
+			require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+			require.Equal(t, []string{deleteOtherServiceID}, deleted())
+		})
+	}
 }

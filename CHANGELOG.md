@@ -8,11 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - a command is refused if the service from `.zcli.yml` or an environment variable is not in the project typed on the command line
+- an empty project or service ID on the command line is refused if nothing else typed names the target, instead of falling back to the scoped project
 
 ### Fixed
 - a project ID passed as an argument is no longer ignored when a project scope is saved
 - a project or service ID typed on the command line is no longer replaced by the one from `.zcli.yml` or an environment variable
 - any other flag typed on the command line also beats `.zcli.yml` and environment variables, including `--flag=false` and an empty value
+- if the scoped project was deleted, commands warn and offer the project selector instead of running with an empty project ID
+- a failed lookup of a service or of its project is reported instead of being ignored
 
 ## [v1.1.5] - 2026-12-22
 

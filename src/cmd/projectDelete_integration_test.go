@@ -97,6 +97,18 @@ func TestProjectDeleteCommand_ExplicitProjectBeatsSavedScope(t *testing.T) {
 			wantDelete: deleteOtherProjectID,
 		},
 		{
+			name:       "empty flag beside a positional id",
+			scoped:     true,
+			args:       []string{"project", "delete", deleteOtherProjectID, "--project-id", "", "--confirm"},
+			wantDelete: deleteOtherProjectID,
+		},
+		{
+			name:       "empty positional beside a flag",
+			scoped:     true,
+			args:       []string{"project", "delete", "", "--project-id", deleteOtherProjectID, "--confirm"},
+			wantDelete: deleteOtherProjectID,
+		},
+		{
 			name:       "saved scope without an explicit id",
 			scoped:     true,
 			args:       []string{"project", "delete", "--confirm"},
@@ -164,6 +176,44 @@ func TestProjectDeleteCommand_DefaultsWithoutTypedProject(t *testing.T) {
 
 			require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
 			require.Equal(t, []string{deleteOtherProjectID}, deleted())
+		})
+	}
+}
+
+// TestProjectDeleteCommand_NoProject checks that nothing is deleted if the typed id is empty or the scoped project no longer exists.
+func TestProjectDeleteCommand_NoProject(t *testing.T) {
+	const goneProjectID = "G8-hibDHVGa-oSHFNIeXBg"
+	tests := []struct {
+		name  string
+		scope string
+		args  []string
+	}{
+		{name: "empty argument", scope: pushProjectID, args: []string{""}},
+		{name: "empty flag", scope: pushProjectID, args: []string{"--project-id", ""}},
+		{name: "empty argument and empty flag", scope: pushProjectID, args: []string{"", "--project-id", ""}},
+		{name: "scoped project is gone", scope: goneProjectID},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tt.scope != "" {
+				f.SeedScopedLogin("test-token", tt.scope)
+			} else {
+				f.SeedLogin("test-token")
+			}
+			// The empty id records a request that has lost its project id.
+			deleted := registerProjectDeleteStubs(f, "", pushProjectID)
+			f.HandleJSON("/api/rest/public/project/"+goneProjectID, 404, map[string]any{
+				"error": map[string]any{"code": "projectNotFound", "message": "project not found"},
+			})
+
+			res := f.Run(append([]string{"project", "delete", "--confirm"}, tt.args...)...)
+
+			requireNonZeroExit(t, res)
+			require.Empty(t, deleted())
+			if tt.scope == goneProjectID {
+				require.False(t, f.LoadStorage().ScopeProjectId.Filled())
+			}
 		})
 	}
 }
