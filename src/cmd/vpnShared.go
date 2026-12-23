@@ -77,6 +77,8 @@ type zeropsVpn struct {
 	// ProjectId is empty if the project is unknown.
 	ProjectId   uuid.ProjectId
 	ProjectName string
+	// Domain is the domain of the project's long service names. An older zcli did not save it.
+	Domain string
 }
 
 // zeropsVpn finds the project whose saved key is in the config of the connected zerops VPN, also if an older zcli connected it.
@@ -98,7 +100,7 @@ func (h vpnHost) zeropsVpn(keys map[uuid.ProjectId]entity.VpnKey) zeropsVpn {
 	}
 	for id, vpnKey := range keys {
 		if vpnKey.Key == key.String() {
-			z.ProjectId, z.ProjectName = id, vpnKey.ProjectName
+			z.ProjectId, z.ProjectName, z.Domain = id, vpnKey.ProjectName, vpnKey.Domain
 		}
 	}
 	return z
@@ -194,9 +196,12 @@ func saveVpnKey(cmdData *cmdBuilder.LoggedUserCmdData, project entity.Project, p
 		if data.ProjectVpnKeyRegistry == nil {
 			data.ProjectVpnKeyRegistry = make(map[uuid.ProjectId]entity.VpnKey)
 		}
+		// An older API answer without the public zone leaves the domain empty.
+		domain, _ := wg.TunnelDomain(project.PublicZone.Native())
 		data.ProjectVpnKeyRegistry[project.Id] = entity.VpnKey{
 			ProjectId:   project.Id,
 			ProjectName: project.Name.Native(),
+			Domain:      domain,
 			Key:         privateKey.String(),
 			CreatedAt:   time.Now(),
 		}

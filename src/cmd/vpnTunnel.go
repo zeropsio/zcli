@@ -350,7 +350,7 @@ type otherVpn struct {
 func (h vpnHost) otherVpns(keys map[uuid.ProjectId]entity.VpnKey, tunnels []wg.Tunnel, projectId uuid.ProjectId) []otherVpn {
 	var vpns []otherVpn
 	if active := h.zeropsVpn(keys); active.Up && active.ProjectId != projectId {
-		v := otherVpn{label: i18n.T(i18n.VpnOfProject, active.projectName()), name: constants.WgInterfaceName, projectName: active.projectName()}
+		v := otherVpn{label: i18n.T(i18n.VpnOfProject, active.projectName()), name: constants.WgInterfaceName, projectName: active.projectName(), domain: active.Domain}
 		if c, ok := h.zeropsVpnConfig(); ok {
 			v.dnsServer, v.networks = c.DnsServer, c.Networks
 		} else {

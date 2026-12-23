@@ -66,8 +66,8 @@ func configCaseSettings(noIpv4 bool) output.ProjectVpnItem {
 	return s
 }
 
-// zcli v1.1.5 wrote the files in testdata. The test fails if the config of the zerops VPN changes by one byte.
-func TestGenerateConfig_SameAsV115(t *testing.T) {
+// The files in testdata hold what zcli v1.1.5 wrote and the lines of the long service names. The test fails if the config of the zerops VPN changes by one byte.
+func TestGenerateConfig(t *testing.T) {
 	for _, goos := range []string{"darwin", "linux", "windows"} {
 		for _, tt := range configCases {
 			t.Run(goos+"-"+tt.name, func(t *testing.T) {

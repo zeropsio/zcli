@@ -376,3 +376,17 @@ func TestRootCommand_SaysWhetherTheVpnIsActive(t *testing.T) {
 	assert.Contains(t, off.Stdout, "VPN connection is not active")
 	assert.Contains(t, on.Stdout, "VPN connection is active")
 }
+
+func TestVpnStatus_LongNamesOfTheZeropsVpn(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.handleVpnProject()
+	f.SeedLogin("personal")
+	require.Equal(t, 0, f.Run("vpn", "up", "--project-id", vpnProjectID, "--skip-vpn-test").ExitCode)
+
+	res := f.Run("vpn", "status")
+
+	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+	assert.Contains(t, res.Stderr, "Short names, such as db.zerops, reach services of vpn-project-1.")
+	assert.Contains(t, res.Stderr, "Services of vpn-project-1 also have long names, which always lead to vpn-project-1: <service>.zone1.zerops-project")
+}

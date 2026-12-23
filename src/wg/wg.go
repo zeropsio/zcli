@@ -134,6 +134,7 @@ func defaultTemplateData(privateKey wgtypes.Key, vpnSettings output.ProjectVpnIt
 		DnsServer:                 string(vpnSettings.Project.Ipv4.Network.Gateway),
 		Name:                      constants.WgInterfaceName,
 		Domain:                    constants.WgInterfaceName,
+		MatchDomain:               "zerops-project",
 		ShortNames:                true,
 	}, nil
 }

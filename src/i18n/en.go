@@ -328,6 +328,7 @@ at https://docs.zerops.io/references/cli for further details.`,
 	VpnStatusNoNames:       "names do not work",
 	VpnStatusNotChecked:    "cannot be checked",
 	VpnStatusShortNames:    "Short names, such as db.zerops, reach services of %s.",
+	VpnStatusLongNames:     "Services of %s also have long names, which always lead to %s: %s",
 	VpnTunnelsConnected:    "Projects with a VPN of their own: %s.",
 
 	// vpn clear

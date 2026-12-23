@@ -299,6 +299,7 @@ const (
 	VpnStatusNoNames       = "VpnStatusNoNames"
 	VpnStatusNotChecked    = "VpnStatusNotChecked"
 	VpnStatusShortNames    = "VpnStatusShortNames"
+	VpnStatusLongNames     = "VpnStatusLongNames"
 	VpnTunnelsConnected    = "VpnTunnelsConnected"
 
 	// vpn clear

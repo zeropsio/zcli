@@ -68,6 +68,9 @@ func vpnStatusCmd(h vpnHost) *cmdBuilder.Cmd {
 
 			if active.Up && activeNames {
 				cmdData.UxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.VpnStatusShortNames, active.projectName())))
+				if active.Domain != "" {
+					cmdData.UxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.VpnStatusLongNames, active.projectName(), active.projectName(), "<service>."+active.Domain)))
+				}
 			}
 			for _, t := range tunnels {
 				switch {
