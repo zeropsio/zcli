@@ -113,9 +113,6 @@ func projectScopeCmd() *cmdBuilder.Cmd {
 				return err
 			}
 
-			if err := os.Remove(zcliFileName); err != nil {
-				return err
-			}
 			if err := os.Rename(zcliFileNameNew, zcliFileName); err != nil {
 				return err
 			}
