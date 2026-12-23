@@ -39,7 +39,7 @@ const (
 	vpnFlagOutput                = "output"
 )
 
-func vpnUpCmd() *cmdBuilder.Cmd {
+func vpnUpCmd(h vpnHost) *cmdBuilder.Cmd {
 	return cmdBuilder.NewCmd().
 		Use("up").
 		Short(i18n.T(i18n.CmdDescVpnUp)).
@@ -62,7 +62,7 @@ func vpnUpCmd() *cmdBuilder.Cmd {
 				return err
 			}
 
-			vpnActive, err := wg.InterfaceExists()
+			vpnActive, err := h.zeropsUp()
 			if err != nil {
 				return err
 			}

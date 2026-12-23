@@ -10,11 +10,10 @@ import (
 	"github.com/zeropsio/zcli/src/loginSession"
 	"github.com/zeropsio/zcli/src/uxBlock"
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
-	"github.com/zeropsio/zcli/src/wg"
 	"github.com/zeropsio/zcli/src/zeropsRestApiClient"
 )
 
-func logoutCmd() *cmdBuilder.Cmd {
+func logoutCmd(h vpnHost) *cmdBuilder.Cmd {
 	return cmdBuilder.NewCmd().
 		Use("logout").
 		Short(i18n.T(i18n.CmdDescLogout)).
@@ -36,7 +35,7 @@ func logoutCmd() *cmdBuilder.Cmd {
 			}
 
 			uxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.LogoutVpnDisconnecting)))
-			vpnActive, err := wg.InterfaceExists()
+			vpnActive, err := h.zeropsUp()
 			if err != nil {
 				return err
 			}

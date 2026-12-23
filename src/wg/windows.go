@@ -118,15 +118,14 @@ func DownCmd(ctx context.Context, _, interfaceName string) (err *cmdRunner.ExecC
 	)
 }
 
-func InterfaceExists() (bool, error) {
+func InterfaceNames() ([]string, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		return false, errors.Wrap(err, "Can't resolve net interfaces")
+		return nil, errors.Wrap(err, "Can't resolve net interfaces")
 	}
-	_, found := gn.FindFirst(interfaces, func(in net.Interface) bool {
-		return in.Name == constants.WgInterfaceName
-	})
-	return found, nil
+	return gn.TransformSlice(interfaces, func(in net.Interface) string {
+		return in.Name
+	}), nil
 }
 
 var vpnTmpl = `

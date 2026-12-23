@@ -10,28 +10,27 @@ import (
 	"github.com/zeropsio/zcli/src/i18n"
 	"github.com/zeropsio/zcli/src/printer"
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
-	"github.com/zeropsio/zcli/src/wg"
 	"github.com/zeropsio/zerops-go/errorCode"
 )
 
 func ExecuteCmd() {
-	cmdBuilder.ExecuteRootCmd(rootCmd())
+	cmdBuilder.ExecuteRootCmd(rootCmd(newVpnHost()))
 }
 
-func rootCmd() *cmdBuilder.Cmd {
+func rootCmd(h vpnHost) *cmdBuilder.Cmd {
 	return cmdBuilder.NewCmd().
 		Use("zcli").
 		SetHelpTemplate(getRootTemplate()).
 		SilenceError(true).
 		AddChildrenCmd(loginCmd()).
-		AddChildrenCmd(logoutCmd()).
+		AddChildrenCmd(logoutCmd(h)).
 		AddChildrenCmd(sudoCmd()).
 		AddChildrenCmd(versionCmd()).
 		AddChildrenCmd(upgradeCmd()).
 		AddChildrenCmd(scopeCmd()).
 		AddChildrenCmd(projectCmd()).
 		AddChildrenCmd(serviceCmd()).
-		AddChildrenCmd(vpnCmd()).
+		AddChildrenCmd(vpnCmd(h)).
 		AddChildrenCmd(statusShowDebugLogsCmd()).
 		AddChildrenCmd(servicePushCmd()).
 		AddChildrenCmd(envCmd()).
@@ -79,7 +78,7 @@ func rootCmd() *cmdBuilder.Cmd {
 			}
 
 			var vpnStatusText string
-			vpnActive, err := wg.InterfaceExists()
+			vpnActive, err := h.zeropsUp()
 			if err != nil {
 				return err
 			}

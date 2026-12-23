@@ -5,12 +5,12 @@ import (
 	"github.com/zeropsio/zcli/src/i18n"
 )
 
-func vpnCmd() *cmdBuilder.Cmd {
+func vpnCmd(h vpnHost) *cmdBuilder.Cmd {
 	return cmdBuilder.NewCmd().
 		Use("vpn").
 		Short(i18n.T(i18n.CmdDescVpn)).
 		HelpFlag(i18n.T(i18n.CmdHelpVpn)).
-		AddChildrenCmd(vpnUpCmd()).
+		AddChildrenCmd(vpnUpCmd(h)).
 		AddChildrenCmd(vpnDownCmd()).
 		AddChildrenCmd(vpnConfigCmd()).
 		AddChildrenCmd(vpnClearCmd()).

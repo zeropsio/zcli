@@ -7,6 +7,7 @@
 // pointed at the test server so the background version check never reaches the
 // real API. yamlReader's package-level cache is reset before and after each
 // test. See pushDeploy_helpers_test.go for push/deploy-specific helpers.
+// Every fixture also gets a fake WireGuard (wireguard_harness_test.go), so no test can change a VPN of the computer that runs it.
 
 package cmd
 
@@ -40,6 +41,7 @@ type fixture struct {
 	Mux      *http.ServeMux
 	DataPath string
 	Region   region.Item
+	Wg       *fakeWireGuard
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -75,6 +77,7 @@ func newFixture(t *testing.T) *fixture {
 		Server:   server,
 		Mux:      mux,
 		DataPath: dataPath,
+		Wg:       newFakeWireGuard(t, dir),
 		Region: region.Item{
 			Name:      "prg1",
 			IsDefault: true,
@@ -164,7 +167,7 @@ func (f *fixture) RunCtx(ctx context.Context, args ...string) result {
 	var stdout, stderr bytes.Buffer
 	code := cmdBuilder.RunRootCmd(
 		ctx,
-		rootCmd(),
+		rootCmd(f.Wg.host()),
 		cmdBuilder.WithArgs(args),
 		cmdBuilder.WithStdout(&stdout),
 		cmdBuilder.WithStderr(&stderr),

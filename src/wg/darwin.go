@@ -7,11 +7,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"text/template"
 
 	"github.com/pkg/errors"
 	"github.com/zeropsio/zcli/src/cmdRunner"
-	"github.com/zeropsio/zcli/src/constants"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/zeropsio/zcli/src/i18n"
@@ -49,23 +49,25 @@ func DownCmd(ctx context.Context, filePath, _ string) (err *cmdRunner.ExecCmd) {
 	return cmdRunner.CommandContext(ctx, "wg-quick", "down", filePath)
 }
 
-func InterfaceExists() (bool, error) {
+// InterfaceNames reads the names that wg-quick keeps in its run dir, because macOS calls the interfaces themselves utunN.
+func InterfaceNames() ([]string, error) {
 	items, err := os.ReadDir(wgRunDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return false, nil
+			return nil, nil
 		}
-		return false, errors.Wrap(err, "Cannot read /var/run/wireguard/ dir")
+		return nil, errors.Wrap(err, "Cannot read /var/run/wireguard/ dir")
 	}
+	var names []string
 	for _, i := range items {
 		if i.Type()&os.ModeSocket != 0 {
 			continue
 		}
-		if i.Name() == constants.WgInterfaceName+".name" {
-			return true, nil
+		if name, ok := strings.CutSuffix(i.Name(), ".name"); ok {
+			names = append(names, name)
 		}
 	}
-	return false, nil
+	return names, nil
 }
 
 var vpnTmpl = `
