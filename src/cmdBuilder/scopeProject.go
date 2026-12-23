@@ -55,68 +55,44 @@ func (p *projectScope) AddCommandFlags(cmd *Cmd) {
 }
 
 func (p *projectScope) LoadSelectedScope(ctx context.Context, _ *Cmd, cmdData *LoggedUserCmdData) error {
-	var project entity.Project
-	var err error
-
 	cmdData.ProjectSelector = p.SelectProject
 	if p.skipSelect {
 		return nil
 	}
 
-	explicitProjectId, typed := givenProjectId(cmdData)
+	projectId, typed := givenProjectId(cmdData)
 
-	// service scope is set - use project from it
+	// service scope is set - use project from it, an empty project id on the command line decides nothing here
 	if service, filled := cmdData.Service.Get(); filled {
-		if typed && !serviceTyped(cmdData) && explicitProjectId != "" && explicitProjectId != service.ProjectId.Native() {
-			return errors.New(i18n.T(i18n.ErrorServiceNotInProject, service.Name.Native(), service.ProjectId.Native(), explicitProjectId))
+		if typed && !serviceTyped(cmdData) && projectId != "" && projectId != service.ProjectId.Native() {
+			return errors.New(i18n.T(i18n.ErrorServiceNotInProject, service.Name.Native(), service.ProjectId.Native(), projectId))
 		}
 		project, err := repository.GetProjectById(ctx, cmdData.RestApiClient, service.ProjectId)
-		if err == nil {
-			cmdData.Project = optional.New(project)
-			return nil
-		}
-		cmdData.Project = optional.New(project)
-	}
-
-	if explicitProjectId != "" {
-		project, err = repository.GetProjectById(ctx, cmdData.RestApiClient, uuid.ProjectId(explicitProjectId))
-		if err != nil {
-			return errorsx.Convert(
-				err,
-				errorsx.InvalidUserInput(
-					"id",
-					errorsx.InvalidUserInputErrorMessage(
-						func(_ apiError.Error, metaItemTyped map[string]interface{}) string {
-							return i18n.T(i18n.ErrorInvalidProjectId, explicitProjectId, metaItemTyped["message"])
-						},
-					),
-				),
-			)
-		}
-		cmdData.Project = optional.New(project)
-	} else if projectId, scoped := cmdData.CliStorage.Data().ScopeProjectId.Get(); scoped {
-		project, err = repository.GetProjectById(ctx, cmdData.RestApiClient, projectId)
-		if err != nil {
-			if !errorsx.Is(err, errorsx.ErrorCode(errorCode.ProjectNotFound)) {
-				return err
-			}
-			if err := ProjectScopeReset(cmdData); err != nil {
-				return err
-			}
-		}
-		cmdData.Project = optional.New(project)
-	}
-
-	if !cmdData.Project.Filled() {
-		// interactive selector of a project
-		project, selected, err := p.SelectProject(ctx, cmdData)
 		if err != nil {
 			return err
 		}
-		if selected {
-			cmdData.Project = optional.New(project)
+		cmdData.Project = optional.New(project)
+		return nil
+	}
+
+	if typed && projectId == "" {
+		return errors.New(i18n.T(i18n.ErrorEmptyProjectId))
+	}
+
+	project, found, err := findProject(ctx, cmdData, projectId)
+	if err != nil {
+		return err
+	}
+	if !found {
+		project, found, err = p.SelectProject(ctx, cmdData)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return errors.New(i18n.T(i18n.SelectorAllowedOnlyInTerminal))
 		}
 	}
+	cmdData.Project = optional.New(project)
 
 	cmdData.UxBlocks.PrintInfo(styles.InfoWithValueLine(i18n.T(i18n.SelectedProject), project.Name.String()))
 
@@ -124,21 +100,69 @@ func (p *projectScope) LoadSelectedScope(ctx context.Context, _ *Cmd, cmdData *L
 }
 
 // givenProjectId returns the project id from the --project-id flag, the argument, an env or a config file, in this order.
-// typed is true if the id is on the command line, also when it is empty.
+// An empty value on the command line gives way to a non-empty one there. typed is true if the flag or the argument is on the command line, also when it is empty.
 func givenProjectId(cmdData *LoggedUserCmdData) (projectId string, typed bool) {
-	if cmdData.Params.OnCommandLine(ProjectArgName) {
-		return cmdData.Params.GetString(ProjectArgName), true
-	}
-	if projectIds, exists := cmdData.Args[ProjectArgName]; exists {
+	projectIds, hasArg := cmdData.Args[ProjectArgName]
+	flagTyped := cmdData.Params.OnCommandLine(ProjectArgName)
+	flagProjectId := cmdData.Params.GetString(ProjectArgName)
+	switch {
+	case flagTyped && flagProjectId != "":
+		return flagProjectId, true
+	case hasArg && projectIds[0] != "":
 		return projectIds[0], true
+	case flagTyped || hasArg:
+		return "", true
+	default:
+		return flagProjectId, false
 	}
-	return cmdData.Params.GetString(ProjectArgName), false
 }
 
 // serviceTyped reports whether a service id or name is on the command line.
 func serviceTyped(cmdData *LoggedUserCmdData) bool {
 	_, hasArg := cmdData.Args[ServiceArgName]
 	return hasArg || cmdData.Params.OnCommandLine(serviceFlagName)
+}
+
+// findProject returns the project with projectId, or the scoped project if projectId is empty.
+// If the scoped project no longer exists, findProject clears the scope and returns no project, so that the caller can offer the selector.
+func findProject(ctx context.Context, cmdData *LoggedUserCmdData, projectId string) (entity.Project, bool, error) {
+	if projectId != "" {
+		project, err := repository.GetProjectById(ctx, cmdData.RestApiClient, uuid.ProjectId(projectId))
+		if err != nil {
+			return entity.Project{}, false, errorsx.Convert(
+				err,
+				errorsx.InvalidUserInput(
+					"id",
+					errorsx.InvalidUserInputErrorMessage(
+						func(_ apiError.Error, metaItemTyped map[string]interface{}) string {
+							return i18n.T(i18n.ErrorInvalidProjectId, projectId, metaItemTyped["message"])
+						},
+					),
+				),
+			)
+		}
+		return project, true, nil
+	}
+
+	scopedProjectId, scoped := cmdData.CliStorage.Data().ScopeProjectId.Get()
+	if !scoped {
+		return entity.Project{}, false, nil
+	}
+	project, err := repository.GetProjectById(ctx, cmdData.RestApiClient, scopedProjectId)
+	if err == nil {
+		return project, true, nil
+	}
+	if !errorsx.Is(err, errorsx.ErrorCode(errorCode.ProjectNotFound)) {
+		return entity.Project{}, false, err
+	}
+	if err = ProjectScopeReset(cmdData); err != nil {
+		return entity.Project{}, false, err
+	}
+	if !terminal.IsTerminal() {
+		return entity.Project{}, false, errors.New(i18n.T(i18n.ErrorScopedProjectNotFound, scopedProjectId.Native()))
+	}
+	cmdData.UxBlocks.PrintWarning(styles.WarningLine(i18n.T(i18n.ScopedProjectNotFound, scopedProjectId.Native())))
+	return entity.Project{}, false, nil
 }
 
 func (p *projectScope) SelectProject(ctx context.Context, cmdData *LoggedUserCmdData, opts ...uxHelpers.ProjectSelectorOption) (entity.Project, bool, error) {

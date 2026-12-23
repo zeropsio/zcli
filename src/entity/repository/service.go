@@ -24,25 +24,26 @@ func GetServiceByIdOrName(
 	serviceIdOrName string,
 ) (entity.Service, error) {
 	service, err := GetServiceById(ctx, restApiClient, uuid.ServiceStackId(serviceIdOrName))
-	if err != nil {
-		if errorsx.Is(err, errorsx.Or(
-			errorsx.ErrorCode(errorCode.InvalidUserInput),
-			errorsx.ErrorCode(errorCode.ServiceStackNotFound),
-		)) {
-			service, err = GetServiceByName(ctx, restApiClient, projectId, types.String(serviceIdOrName))
-			if err != nil {
-				return entity.Service{}, errorsx.Convert(
-					err,
-					errorsx.ErrorCode(errorCode.ServiceStackNotFound, errorsx.ErrorCodeErrorMessage(
-						func(_ apiError.Error) string {
-							return i18n.T(i18n.ErrorServiceNotFound, serviceIdOrName)
-						},
-					)),
-				)
-			}
-		}
+	if err == nil {
+		return service, nil
 	}
-
+	if !errorsx.Is(err, errorsx.Or(
+		errorsx.ErrorCode(errorCode.InvalidUserInput),
+		errorsx.ErrorCode(errorCode.ServiceStackNotFound),
+	)) {
+		return entity.Service{}, err
+	}
+	service, err = GetServiceByName(ctx, restApiClient, projectId, types.String(serviceIdOrName))
+	if err != nil {
+		return entity.Service{}, errorsx.Convert(
+			err,
+			errorsx.ErrorCode(errorCode.ServiceStackNotFound, errorsx.ErrorCodeErrorMessage(
+				func(_ apiError.Error) string {
+					return i18n.T(i18n.ErrorServiceNotFound, serviceIdOrName)
+				},
+			)),
+		)
+	}
 	return service, nil
 }
 
