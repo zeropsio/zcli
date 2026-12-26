@@ -46,7 +46,11 @@ func vpnDownCmd(h vpnHost) *cmdBuilder.Cmd {
 			if err == nil && !zeropsUp && len(tunnels) > 0 {
 				return errors.New(i18n.T(i18n.VpnDownOnlyTunnels, tunnelList(tunnels), tunnels[0].Name))
 			}
-			if err := disconnectVpn(ctx, cmdData.UxBlocks, dnsSetup, checkInstallation); err != nil {
+			root := h.newRoot()
+			if err := disconnectVpn(ctx, root, cmdData.UxBlocks, dnsSetup, checkInstallation); err != nil {
+				return err
+			}
+			if err := root.run(ctx); err != nil {
 				return err
 			}
 			if len(tunnels) > 0 {
@@ -56,16 +60,21 @@ func vpnDownCmd(h vpnHost) *cmdBuilder.Cmd {
 		})
 }
 
-func disconnectVpn(ctx context.Context, uxBlocks uxBlock.UxBlocks, dnsSetup, checkInstallation bool) error {
+func disconnectVpn(ctx context.Context, root *rootCommands, uxBlocks uxBlock.UxBlocks, dnsSetup, checkInstallation bool) error {
+	return disconnectVpnThen(ctx, root, dnsSetup, checkInstallation, func(err error) error {
+		if err != nil {
+			return err
+		}
+		uxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnDown)))
+		return nil
+	})
+}
+
+// disconnectVpnThen takes the zerops VPN down and hands the error to done.
+func disconnectVpnThen(ctx context.Context, root *rootCommands, dnsSetup, checkInstallation bool, done func(err error) error) error {
 	filePath, _, err := constants.WgConfigFilePath()
 	if err != nil {
 		return err
 	}
-	if err := wgQuickDown(ctx, filePath, constants.WgInterfaceName, checkInstallation, dnsSetup); err != nil {
-		return err
-	}
-
-	uxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnDown)))
-
-	return nil
+	return wgQuickDown(ctx, root, filePath, constants.WgInterfaceName, checkInstallation, dnsSetup, done)
 }

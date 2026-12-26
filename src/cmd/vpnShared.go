@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	stderrors "errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -46,6 +47,11 @@ type vpnHost struct {
 	resolverProblem func(interfaceName string) wg.ResolverProblem
 	// interfaceNetworks reads the networks of a VPN whose config zcli cannot read.
 	interfaceNetworks func(interfaceName string) []netip.Prefix
+	// leftoverTunnels lists tunnels that left something behind without an interface, which makes them dead.
+	leftoverTunnels func() []string
+	// rootBatch makes the root commands of one zcli command wait and run together in runRoot, as Windows needs for one approval.
+	rootBatch bool
+	runRoot   func(ctx context.Context, cmds []*cmdRunner.ExecCmd) []error
 }
 
 func newVpnHost() vpnHost {
@@ -62,7 +68,14 @@ func newVpnHost() vpnHost {
 			return wg.FindResolverProblem(ctx, interfaceName)
 		},
 		interfaceNetworks: wg.InterfaceNetworks,
+		leftoverTunnels:   wg.LeftoverTunnels,
+		rootBatch:         wg.RootBatch,
+		runRoot:           wg.RunRoot,
 	}
+}
+
+func (h vpnHost) newRoot() *rootCommands {
+	return &rootCommands{batch: h.rootBatch, runRoot: h.runRoot}
 }
 
 // zeropsUp reports whether the zerops VPN is up. It is the one that zcli vpn up connects without --multi.
@@ -211,23 +224,79 @@ func saveVpnKey(cmdData *cmdBuilder.LoggedUserCmdData, project entity.Project, p
 	return err
 }
 
-func wgQuickUp(ctx context.Context, filePath string, checkInstallation, dnsSetup bool) error {
+// rootCommands runs the root commands of one zcli command. In a batch, they wait until run, so that Windows asks for one approval for all of them.
+// Otherwise each runs at once. done gets the error of its command, and the caller gets what done returns, from add or from run.
+type rootCommands struct {
+	batch   bool
+	runRoot func(ctx context.Context, cmds []*cmdRunner.ExecCmd) []error
+	cmds    []*cmdRunner.ExecCmd
+	done    []func(err error) error
+}
+
+func (r *rootCommands) add(c *cmdRunner.ExecCmd, done func(err error) error) error {
+	if !r.batch {
+		_, err := cmdRunner.Run(c)
+		// The cleanup of a dead tunnel runs ip or scutil, which AppArmor's profile of wg-quick does not confine.
+		if c.Args[0] == "wg-quick" {
+			err = wg.ExplainWgQuickError(err)
+		}
+		return done(err)
+	}
+	r.cmds = append(r.cmds, c)
+	r.done = append(r.done, done)
+	return nil
+}
+
+// run runs the commands that wait. If all of them failed the same way, as when the approval was refused, that error is returned once and alone.
+func (r *rootCommands) run(ctx context.Context) error {
+	cmds, done := r.cmds, r.done
+	r.cmds, r.done = nil, nil
+	if len(cmds) == 0 {
+		return nil
+	}
+	results := r.runRoot(ctx, cmds)
+	shared := results[0]
+	var errs []error
+	for i, err := range results {
+		if err == nil || shared == nil || err.Error() != shared.Error() {
+			shared = nil
+		}
+		if err = done[i](err); err != nil && !slices.ContainsFunc(errs, func(e error) bool { return e.Error() == err.Error() }) {
+			errs = append(errs, err)
+		}
+	}
+	if shared != nil && len(results) > 1 {
+		return shared
+	}
+	return stderrors.Join(errs...)
+}
+
+// undoOnFailure keeps the text of a config that is replaced before its VPN is taken down. If the batch fails, undo writes it back,
+// because the VPN still runs with it, and the next vpn up would take the new file for the settings that are connected.
+func undoOnFailure(path string) (undo func()) {
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return func() {}
+	}
+	// The file is written in place, because the command may still hold it open, and Windows refuses to rename over an open file.
+	return func() { _ = os.WriteFile(path, text, 0600) }
+}
+
+func wgQuickUp(ctx context.Context, root *rootCommands, filePath string, checkInstallation, dnsSetup bool) error {
 	if err := wg.CheckWgInstallation(checkInstallation, dnsSetup); err != nil {
 		return err
 	}
-	_, err := cmdRunner.Run(wg.UpCmd(ctx, filePath))
-	return wg.ExplainWgQuickError(err)
+	return root.add(wg.UpCmd(ctx, filePath), func(err error) error { return err })
 }
 
-func wgQuickDown(ctx context.Context, filePath string, interfaceName string, checkInstallation, dnsSetup bool) error {
+func wgQuickDown(ctx context.Context, root *rootCommands, filePath string, interfaceName string, checkInstallation, dnsSetup bool, done func(err error) error) error {
 	if err := wg.CheckWgInstallation(checkInstallation, dnsSetup); err != nil {
 		return err
 	}
 	if err := ensureConfigFile(filePath); err != nil {
 		return err
 	}
-	_, err := cmdRunner.Run(wg.DownCmd(ctx, filePath, interfaceName))
-	return wg.ExplainWgQuickError(err)
+	return root.add(wg.DownCmd(ctx, filePath, interfaceName), done)
 }
 
 // ensureConfigFile creates an empty file if there is none, because wg-quick down needs only the name of a file.

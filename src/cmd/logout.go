@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	stderrors "errors"
 	"slices"
 
 	"github.com/zeropsio/zcli/src/cliStorage"
@@ -58,10 +59,19 @@ func logoutCmd(h vpnHost) *cmdBuilder.Cmd {
 				return err
 			}
 			vpnLeft := false
+			root := h.newRoot()
 			if vpnActive {
-				vpnLeft = disconnectVpn(ctx, uxBlocks, false, false) != nil
+				err := disconnectVpnThen(ctx, root, false, false, func(err error) error {
+					if err == nil {
+						uxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnDown)))
+					}
+					vpnLeft = vpnLeft || err != nil
+					return nil
+				})
+				vpnLeft = vpnLeft || err != nil
 			}
-			if err := eachTunnel(tunnels, func(t wg.Tunnel) error { return forgetTunnel(ctx, uxBlocks, t, false) }); err != nil {
+			tunnelsErr := eachTunnel(tunnels, func(t wg.Tunnel) error { return forgetTunnel(ctx, root, uxBlocks, t, false) })
+			if err := stderrors.Join(tunnelsErr, root.run(ctx)); err != nil {
 				uxBlocks.PrintWarning(styles.WarningLine(err.Error()))
 				vpnLeft = true
 			}

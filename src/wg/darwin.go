@@ -20,8 +20,6 @@ const wgRunDir = "/var/run/wireguard/"
 // EmptyDownLeavesDns is true, because wg-quick down with an empty config runs no PostDown, so the DNS entry of the tunnel stays for CleanupCmd.
 const EmptyDownLeavesDns = true
 
-const TunnelsSupported = true
-
 // CleanupCmd removes what a dead tunnel leaves: its DNS entry and the file that names its interface. wg-quick refuses to take down a tunnel whose process died.
 // The socket of the interface stays, because another VPN may have the interface by now, and wireguard-go replaces a stale socket.
 func CleanupCmd(ctx context.Context, interfaceName string) *cmdRunner.ExecCmd {

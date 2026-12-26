@@ -235,7 +235,6 @@ const (
 	VpnActivePrompt          = "VpnActivePrompt"
 	VpnActiveSamePrompt      = "VpnActiveSamePrompt"
 	VpnActiveNextPrompt      = "VpnActiveNextPrompt"
-	VpnActiveNoTerminal      = "VpnActiveNoTerminal"
 	VpnActiveSameNoTerminal  = "VpnActiveSameNoTerminal"
 	VpnActiveNextNoTerminal  = "VpnActiveNextNoTerminal"
 	VpnActiveNoTerminalMulti = "VpnActiveNoTerminalMulti"
@@ -247,7 +246,6 @@ const (
 
 	// vpn up next to another VPN
 	VpnMultiFlag                = "VpnMultiFlag"
-	VpnMultiNotSupported        = "VpnMultiNotSupported"
 	VpnMultiAndAutoDisconnect   = "VpnMultiAndAutoDisconnect"
 	VpnOfProject                = "VpnOfProject"
 	VpnNamed                    = "VpnNamed"
@@ -267,6 +265,11 @@ const (
 	VpnTunnelResolverNotRunning = "VpnTunnelResolverNotRunning"
 	VpnTunnelNoNames            = "VpnTunnelNoNames"
 	VpnTunnelDnssec             = "VpnTunnelDnssec"
+	VpnTunnelPolicyRules        = "VpnTunnelPolicyRules"
+	VpnWindowsApprovalRefused   = "VpnWindowsApprovalRefused"
+	VpnWindowsNoDesktop         = "VpnWindowsNoDesktop"
+	VpnWindowsNotStarted        = "VpnWindowsNotStarted"
+	VpnWindowsStepNotRun        = "VpnWindowsStepNotRun"
 	VpnTunnelDnsOverTls         = "VpnTunnelDnsOverTls"
 	VpnNewKeyLeft               = "VpnNewKeyLeft"
 	VpnTunnelNotChecked         = "VpnTunnelNotChecked"

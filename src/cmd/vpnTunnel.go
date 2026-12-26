@@ -54,7 +54,23 @@ func (h vpnHost) tunnelsIn(dir string) ([]wg.Tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	return wg.Tunnels(dir, names, addrs)
+	leftovers := h.leftovers(names)
+	tunnels, err := wg.Tunnels(dir, append(slices.Clone(names), leftovers...), addrs)
+	// Without an interface, a tunnel is dead, also if its config is in the directory of another user.
+	for i, t := range tunnels {
+		if slices.Contains(leftovers, t.Name) {
+			tunnels[i].Up, tunnels[i].Dead = false, true
+		}
+	}
+	return tunnels, err
+}
+
+// leftovers lists the tunnels that left something behind and have no interface.
+func (h vpnHost) leftovers(names []string) []string {
+	if h.leftoverTunnels == nil {
+		return nil
+	}
+	return slices.DeleteFunc(h.leftoverTunnels(), func(name string) bool { return slices.Contains(names, name) })
 }
 
 // upTunnels lists the tunnels that are up. Without an interface of a tunnel, it does not look into the config directory at all.
@@ -77,6 +93,7 @@ func (h vpnHost) lockTunnels(ctx context.Context, uxBlocks uxBlock.UxBlocks) (tu
 	if err != nil {
 		return nil, nil, err
 	}
+	names = append(names, h.leftovers(names)...)
 	dir, ok := h.configDir(names)
 	if !ok {
 		return nil, func() {}, nil
@@ -164,16 +181,13 @@ func (h vpnHost) worksAll(ctx context.Context, tunnels []wg.Tunnel) []error {
 }
 
 // tunnelUp connects the project next to all other VPNs of this computer.
-func (h vpnHost) tunnelUp(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData, project entity.Project) error {
+func (h vpnHost) tunnelUp(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData, root *rootCommands, project entity.Project) error {
 	uxBlocks := cmdData.UxBlocks
 	dnsSetup := !cmdData.Params.GetBool(vpnFlagSkipDnsSetup)
 	checkInstallation := !cmdData.Params.GetBool(vpnFlagSkipCheckInstallation)
 	mtu := cmdData.Params.GetInt(vpnFlagMtu)
 	typedMtu := cmdData.Params.OnCommandLine(vpnFlagMtu)
 
-	if !wg.TunnelsSupported {
-		return errors.New(i18n.T(i18n.VpnMultiNotSupported))
-	}
 	// A new key needs an approval in the browser, so first make sure that this computer can use it.
 	if err := wg.CheckWgInstallation(checkInstallation, dnsSetup); err != nil {
 		return err
@@ -247,31 +261,46 @@ func (h vpnHost) tunnelUp(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmd
 		}
 	}
 	for _, other := range deleted {
-		if err := disconnectTunnel(ctx, uxBlocks, other, checkInstallation); err != nil {
+		if err := disconnectTunnel(ctx, root, uxBlocks, other, checkInstallation, nil); err != nil {
 			return err
 		}
 	}
 
+	// In a batch, the down runs only after the new file is written. That is safe, because Windows takes a tunnel down by its name.
+	undo := func() {}
 	if known.Up {
 		if knownWorks {
 			uxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.VpnTunnelNewSettings, tunnelLabel(known))))
 		} else {
 			uxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.VpnTunnelReplacing, tunnelLabel(known))))
 		}
-		if err := tunnelWgQuickDown(ctx, known); err != nil {
-			return errors.New(i18n.T(i18n.VpnTunnelDownFailed, tunnelLabel(known), err))
+		err := tunnelWgQuickDown(ctx, root, known, func(err error) error {
+			if err != nil {
+				return errors.New(i18n.T(i18n.VpnTunnelDownFailed, tunnelLabel(known), err))
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if root.batch {
+			undo = undoOnFailure(tunnel.Path())
 		}
 		if err := h.saveTunnel(uxBlocks, tunnel, vpnSettings); err != nil {
 			return err
 		}
 	}
-	if err := cleanUpDeadTunnel(ctx, known); err != nil {
+	if err := cleanUpDeadTunnel(ctx, root, known, nil); err != nil {
 		return err
 	}
 
 	addrs, _ := h.interfaceAddrs()
 	reconnect := hasAddressIn(addrs, string(vpnSettings.Peer.Ipv6.Network.Network))
-	if err := tunnelWgQuick(ctx, wg.UpCmd(ctx, tunnel.Path())); err != nil {
+	if err := root.add(wg.WithoutPasswordWait(ctx, wg.UpCmd(ctx, tunnel.Path())), func(err error) error { return err }); err != nil {
+		return err
+	}
+	if err := root.run(ctx); err != nil {
+		undo()
 		return err
 	}
 	if reconnect {
@@ -336,6 +365,8 @@ func (h vpnHost) whyNotWorking(t wg.Tunnel, vpnSettings output.ProjectVpnItem, e
 		return i18n.T(i18n.VpnTunnelDnssec, tunnelLabel(t), t.Name)
 	case wg.ResolverDnsOverTls:
 		return i18n.T(i18n.VpnTunnelDnsOverTls, tunnelLabel(t), t.Name)
+	case wg.ResolverPolicyRules:
+		return i18n.T(i18n.VpnTunnelPolicyRules, t.Domain, t.DnsServer)
 	case wg.ResolverUnknown:
 	}
 	return i18n.T(i18n.VpnTunnelNoNames, "core."+t.Domain, t.DnsServer)
@@ -501,57 +532,60 @@ func (h vpnHost) printConnected(ctx context.Context, cmdData *cmdBuilder.LoggedU
 	}
 }
 
-func disconnectTunnel(ctx context.Context, uxBlocks uxBlock.UxBlocks, t wg.Tunnel, checkInstallation bool) error {
+// disconnectTunnel takes the tunnel down and then calls then, if it is not nil.
+func disconnectTunnel(ctx context.Context, root *rootCommands, uxBlocks uxBlock.UxBlocks, t wg.Tunnel, checkInstallation bool, then func() error) error {
+	if then == nil {
+		then = func() error { return nil }
+	}
 	if !t.Up {
 		uxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.VpnTunnelNotConnected, tunnelLabel(t))))
-		return cleanUpDeadTunnel(ctx, t)
+		return cleanUpDeadTunnel(ctx, root, t, then)
 	}
 	if err := wg.CheckWgInstallation(checkInstallation, false); err != nil {
 		return err
 	}
-	if err := tunnelWgQuickDown(ctx, t); err != nil {
-		return errors.New(i18n.T(i18n.VpnTunnelDownFailed, tunnelLabel(t), err))
-	}
-	uxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnTunnelDown, tunnelLabel(t))))
-	// Without a config file, wg-quick got an empty one, which zcli removes again. The config of another user stays.
-	// An empty config runs no PostDown, so the DNS entry of the tunnel goes with CleanupCmd. Its failure leaves only an entry without a server.
-	if info, err := os.Stat(t.Path()); t.ProjectId == "" && err == nil && info.Size() == 0 {
-		if cleanup := wg.CleanupCmd(ctx, t.Name); wg.EmptyDownLeavesDns && cleanup != nil {
-			_ = tunnelWgQuick(ctx, cleanup)
+	return tunnelWgQuickDown(ctx, root, t, func(err error) error {
+		if err != nil {
+			return errors.New(i18n.T(i18n.VpnTunnelDownFailed, tunnelLabel(t), err))
 		}
-		return t.Forget()
-	}
-	return nil
+		uxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnTunnelDown, tunnelLabel(t))))
+		// Without a config file, wg-quick got an empty one, which zcli removes again. The config of another user stays.
+		// An empty config runs no PostDown, so the DNS entry of the tunnel goes with CleanupCmd. Its failure leaves only an entry without a server.
+		if info, err := os.Stat(t.Path()); t.ProjectId == "" && err == nil && info.Size() == 0 {
+			if cleanup := wg.CleanupCmd(ctx, t.Name); wg.EmptyDownLeavesDns && cleanup != nil {
+				_, _ = cmdRunner.Run(wg.WithoutPasswordWait(ctx, cleanup))
+			}
+			if err := t.Forget(); err != nil {
+				return err
+			}
+		}
+		return then()
+	})
 }
 
 // tunnelWgQuickDown takes a tunnel down with its own config file, or with an empty one if the file is in another user's directory.
-func tunnelWgQuickDown(ctx context.Context, t wg.Tunnel) error {
+func tunnelWgQuickDown(ctx context.Context, root *rootCommands, t wg.Tunnel, done func(err error) error) error {
 	if err := ensureConfigFile(t.Path()); err != nil {
-		return err
+		return done(err)
 	}
-	return tunnelWgQuick(ctx, wg.DownCmd(ctx, t.Path(), t.Name))
+	return root.add(wg.WithoutPasswordWait(ctx, wg.DownCmd(ctx, t.Path(), t.Name)), done)
 }
 
-// tunnelWgQuick runs a root command of a tunnel. A program without a terminal often starts tunnels, so sudo must not wait for a password that nobody can type.
-func tunnelWgQuick(ctx context.Context, c *cmdRunner.ExecCmd) error {
-	_, err := cmdRunner.Run(wg.WithoutPasswordWait(ctx, c))
-	// The cleanup of a dead tunnel runs ip or scutil, which AppArmor's profile of wg-quick does not confine.
-	if c.Args[0] == "wg-quick" {
-		return wg.ExplainWgQuickError(err)
+// cleanUpDeadTunnel removes what a dead tunnel left and then calls then, if it is not nil. A restart leaves nothing to remove.
+func cleanUpDeadTunnel(ctx context.Context, root *rootCommands, t wg.Tunnel, then func() error) error {
+	if then == nil {
+		then = func() error { return nil }
 	}
-	return err
-}
-
-// cleanUpDeadTunnel removes what a dead tunnel left. A restart leaves nothing to remove.
-func cleanUpDeadTunnel(ctx context.Context, t wg.Tunnel) error {
 	cleanup := wg.CleanupCmd(ctx, t.Name)
 	if !t.Dead || cleanup == nil {
-		return nil
+		return then()
 	}
-	if err := tunnelWgQuick(ctx, cleanup); err != nil {
-		return errors.New(i18n.T(i18n.VpnTunnelDownFailed, tunnelLabel(t), err))
-	}
-	return nil
+	return root.add(wg.WithoutPasswordWait(ctx, cleanup), func(err error) error {
+		if err != nil {
+			return errors.New(i18n.T(i18n.VpnTunnelDownFailed, tunnelLabel(t), err))
+		}
+		return then()
+	})
 }
 
 // disconnectTarget disconnects what the target names: a VPN by its name, or every VPN of a project by the project's ID.
@@ -564,19 +598,20 @@ func (h vpnHost) disconnectTarget(ctx context.Context, cmdData *cmdBuilder.Guest
 
 	found := false
 	var errs []error
+	root := h.newRoot()
 	active := h.zeropsVpn(cmdData.CliStorage.Data().ProjectVpnKeyRegistry)
 	if active.Up && (target == constants.WgInterfaceName || (active.ProjectId != "" && target == active.ProjectId.Native())) {
 		found = true
-		errs = append(errs, disconnectVpn(ctx, cmdData.UxBlocks, dnsSetup, checkInstallation))
+		errs = append(errs, disconnectVpn(ctx, root, cmdData.UxBlocks, dnsSetup, checkInstallation))
 	}
 	if t, ok := findTunnel(tunnels, target); ok {
 		found = true
-		errs = append(errs, disconnectTunnel(ctx, cmdData.UxBlocks, t, checkInstallation))
+		errs = append(errs, disconnectTunnel(ctx, root, cmdData.UxBlocks, t, checkInstallation, nil))
 	}
 	if !found {
 		return errors.New(i18n.T(i18n.VpnTunnelNotFound, target))
 	}
-	return stderrors.Join(errs...)
+	return stderrors.Join(append(errs, root.run(ctx))...)
 }
 
 // disconnectAll disconnects the tunnels, also those that another user started, and the zerops VPN.
@@ -595,11 +630,12 @@ func (h vpnHost) disconnectAll(ctx context.Context, uxBlocks uxBlock.UxBlocks, d
 		uxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.VpnNoneConnected)))
 		return nil
 	}
-	tunnelsErr := eachTunnel(tunnels, func(t wg.Tunnel) error { return disconnectTunnel(ctx, uxBlocks, t, checkInstallation) })
+	root := h.newRoot()
+	tunnelsErr := eachTunnel(tunnels, func(t wg.Tunnel) error { return disconnectTunnel(ctx, root, uxBlocks, t, checkInstallation, nil) })
 	if zeropsUp {
-		err = disconnectVpn(ctx, uxBlocks, dnsSetup, checkInstallation)
+		err = disconnectVpn(ctx, root, uxBlocks, dnsSetup, checkInstallation)
 	}
-	return stderrors.Join(tunnelsErr, err)
+	return stderrors.Join(tunnelsErr, err, root.run(ctx))
 }
 
 // eachTunnel goes on after an error, so one tunnel that stays up does not keep the others up.
@@ -613,38 +649,30 @@ func eachTunnel(tunnels []wg.Tunnel, do func(t wg.Tunnel) error) error {
 
 // forgetTunnel disconnects the tunnel, then deletes its config file and with it the private key.
 // The file of a tunnel that stays up is kept, so that the next vpn up can still use its key.
-func forgetTunnel(ctx context.Context, uxBlocks uxBlock.UxBlocks, t wg.Tunnel, checkInstallation bool) error {
+func forgetTunnel(ctx context.Context, root *rootCommands, uxBlocks uxBlock.UxBlocks, t wg.Tunnel, checkInstallation bool) error {
 	if t.Up || t.Dead {
-		if err := disconnectTunnel(ctx, uxBlocks, t, checkInstallation); err != nil {
-			return err
-		}
+		return disconnectTunnel(ctx, root, uxBlocks, t, checkInstallation, t.Forget)
 	}
 	return t.Forget()
 }
 
-// clearTunnel removes the project's tunnel and its key, at Zerops and here. It reports whether the project had a tunnel.
-func (h vpnHost) clearTunnel(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData, projectId uuid.ProjectId) (bool, error) {
-	tunnels, unlock, err := h.lockTunnels(ctx, cmdData.UxBlocks)
-	if err != nil {
-		return false, err
-	}
-	defer unlock()
-
+// clearTunnel removes the project's tunnel from tunnels and its key, at Zerops and here. It reports whether the project had a tunnel.
+// The caller holds the lock of the tunnels until root has run.
+func (h vpnHost) clearTunnel(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData, root *rootCommands, tunnels []wg.Tunnel, projectId uuid.ProjectId) (bool, error) {
 	t, ok := findTunnel(tunnels, projectId.Native())
 	if !ok {
 		return false, nil
 	}
-	if err := disconnectTunnel(ctx, cmdData.UxBlocks, t, false); err != nil {
-		return true, err
-	}
-	// Another user of the computer has the key of a tunnel that is known by its name only.
-	if t.ProjectId != "" {
-		if err := deleteProjectVpn(ctx, cmdData.RestApiClient, projectId, t.PrivateKey.PublicKey()); err != nil {
-			return true, err
+	return true, disconnectTunnel(ctx, root, cmdData.UxBlocks, t, false, func() error {
+		// Another user of the computer has the key of a tunnel that is known by its name only.
+		if t.ProjectId != "" {
+			if err := deleteProjectVpn(ctx, cmdData.RestApiClient, projectId, t.PrivateKey.PublicKey()); err != nil {
+				return err
+			}
+			cmdData.UxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnTunnelKeyRemoved, t.PrivateKey.PublicKey().String())))
 		}
-		cmdData.UxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnTunnelKeyRemoved, t.PrivateKey.PublicKey().String())))
-	}
-	return true, t.Forget()
+		return t.Forget()
+	})
 }
 
 // deleteTunnelKeys removes the keys of the tunnels at Zerops before a logout forgets them. It waits 3 seconds at most, because a logout must not

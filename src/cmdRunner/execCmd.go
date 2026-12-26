@@ -27,6 +27,11 @@ func (e *ExecCmd) SetBefore(f Func) *ExecCmd {
 	return e
 }
 
+// RunBefore runs the function of SetBefore, for a runner that does not run the command through Run.
+func (e *ExecCmd) RunBefore() error {
+	return e.execBefore()
+}
+
 func (e *ExecCmd) execBefore() error {
 	if e.before == nil {
 		return nil

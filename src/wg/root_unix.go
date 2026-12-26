@@ -11,6 +11,18 @@ import (
 	"github.com/zeropsio/zcli/src/cmdRunner"
 )
 
+// RootBatch is false, because sudo asks for the password once for a while, so each root command runs at once.
+const RootBatch = false
+
+// RunRoot runs the root commands one by one and returns the error of each.
+func RunRoot(_ context.Context, cmds []*cmdRunner.ExecCmd) []error {
+	errs := make([]error, len(cmds))
+	for i, c := range cmds {
+		_, errs[i] = cmdRunner.Run(c)
+	}
+	return errs
+}
+
 // asRoot runs a command as root, through sudo unless zcli runs as root already.
 func asRoot(ctx context.Context, name string, args ...string) *cmdRunner.ExecCmd {
 	if os.Geteuid() == 0 {

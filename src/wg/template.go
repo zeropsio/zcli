@@ -101,7 +101,7 @@ PrivateKey = {{.PrivateKey}}
 MTU = {{.Mtu}}
 
 Address = {{if .AssignedIpv4Address}}{{.AssignedIpv4Address}}/32{{end}}, {{.AssignedIpv6Address}}/128
-{{if .DnsSetup -}}
+{{if and .DnsSetup .ShortNames -}}
 DNS = {{.DnsServer}}, {{.Domain}}
 ### Alternative DNS
 # PostUp = powershell -command "Add-DnsClientNrptRule -Namespace '{{.Domain}}' -NameServers '{{.DnsServer}}'"

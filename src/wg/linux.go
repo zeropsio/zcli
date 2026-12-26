@@ -21,8 +21,6 @@ import (
 // EmptyDownLeavesDns is false, because systemd-resolved drops the settings of a link with its interface.
 const EmptyDownLeavesDns = false
 
-const TunnelsSupported = true
-
 // CleanupCmd removes the interface of a dead tunnel, which has lost its addresses. wg-quick up refuses to start a tunnel whose interface is still there.
 func CleanupCmd(ctx context.Context, interfaceName string) *cmdRunner.ExecCmd {
 	return asRoot(ctx, "ip", "link", "delete", "dev", interfaceName)

@@ -13,4 +13,6 @@ const (
 	ResolverDnssec
 	// ResolverDnsOverTls means that systemd-resolved asks the project's DNS server over TLS, which the server does not offer.
 	ResolverDnsOverTls
+	// ResolverPolicyRules means that a group policy sets NRPT rules, so Windows ignores the rule of the tunnel.
+	ResolverPolicyRules
 )
