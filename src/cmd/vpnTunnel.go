@@ -535,6 +535,10 @@ func tunnelWgQuickDown(ctx context.Context, t wg.Tunnel) error {
 // tunnelWgQuick runs a root command of a tunnel. A program without a terminal often starts tunnels, so sudo must not wait for a password that nobody can type.
 func tunnelWgQuick(ctx context.Context, c *cmdRunner.ExecCmd) error {
 	_, err := cmdRunner.Run(wg.WithoutPasswordWait(ctx, c))
+	// The cleanup of a dead tunnel runs ip or scutil, which AppArmor's profile of wg-quick does not confine.
+	if c.Args[0] == "wg-quick" {
+		return wg.ExplainWgQuickError(err)
+	}
 	return err
 }
 
