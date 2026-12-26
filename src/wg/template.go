@@ -100,7 +100,7 @@ const windowsVpnTmpl = `{{.Header}}
 PrivateKey = {{.PrivateKey}}
 MTU = {{.Mtu}}
 
-Address = {{if .AssignedIpv4Address}}{{.AssignedIpv4Address}}/32{{end}}, {{.AssignedIpv6Address}}/128
+Address = {{if .AssignedIpv4Address}}{{.AssignedIpv4Address}}/32, {{end}}{{.AssignedIpv6Address}}/128
 {{if and .DnsSetup .ShortNames -}}
 DNS = {{.DnsServer}}, {{.Domain}}
 ### Alternative DNS
