@@ -142,7 +142,7 @@ func vpnUpCmd() *cmdBuilder.Cmd {
 			c := wg.UpCmd(ctx, filePath)
 			_, err = cmdRunner.Run(c)
 			if err != nil {
-				return err
+				return wg.ExplainWgQuickError(err)
 			}
 
 			if vpnTest && dnsSetup {

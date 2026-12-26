@@ -49,7 +49,7 @@ func disconnectVpn(ctx context.Context, uxBlocks uxBlock.UxBlocks, dnsSetup, che
 	c := wg.DownCmd(ctx, filePath, constants.WgInterfaceName)
 	_, err = cmdRunner.Run(c)
 	if err != nil {
-		return err
+		return wg.ExplainWgQuickError(err)
 	}
 
 	uxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnDown)))

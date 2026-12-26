@@ -2,11 +2,28 @@ package wg
 
 import (
 	"net"
+	"os"
+	"strings"
 
 	"github.com/pkg/errors"
+	"github.com/zeropsio/zcli/src/i18n"
 	"github.com/zeropsio/zerops-go/dto/output"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
+
+// appArmorProfile is the AppArmor profile that Ubuntu ships for wg-quick since 25.04. It forbids sudo inside wg-quick and configs outside /etc/wireguard.
+var appArmorProfile = "/etc/apparmor.d/wg-quick"
+
+// ExplainWgQuickError adds the way out to a wg-quick error that Ubuntu's AppArmor profile causes.
+func ExplainWgQuickError(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "Permission denied") {
+		return err
+	}
+	if _, statErr := os.Stat(appArmorProfile); statErr != nil {
+		return err
+	}
+	return errors.New(err.Error() + "\n" + i18n.T(i18n.VpnWgQuickAppArmor))
+}
 
 type TemplateData struct {
 	Mtu                       int
