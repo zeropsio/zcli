@@ -274,6 +274,9 @@ at https://docs.zerops.io/references/cli for further details.`,
 	VpnWgQuickIsNotInstalled:        "wg-quick is not installed, please visit https://www.wireguard.com/install/",
 	VpnResolveCtlIsNotInstalled:     "resolvectl is not installed, please install systemd-resolved or equivalent for your distribution",
 	VpnWgQuickIsNotInstalledWindows: "wireguard is not installed, please visit https://www.wireguard.com/install/",
+	VpnWgQuickAppArmor: "Ubuntu's AppArmor profile blocks wg-quick. Run these two commands once, then try again:\n" +
+		"  sudo apt install apparmor-utils\n" +
+		"  sudo aa-complain wg-quick",
 
 	// flags description
 	RegionFlag:            "Choose one of Zerops regions. Use the \"zcli region list\" command to list all Zerops regions.",
