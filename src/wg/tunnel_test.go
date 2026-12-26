@@ -71,7 +71,7 @@ func tunnelConfig(t *testing.T, goos string, project entity.Project, settings ou
 }
 
 func TestTunnel_GenerateConfig(t *testing.T) {
-	for _, goos := range []string{"darwin", "linux"} {
+	for _, goos := range []string{"darwin", "linux", "windows"} {
 		for _, tt := range configCases {
 			t.Run(goos+"-"+tt.name, func(t *testing.T) {
 				path := filepath.Join("testdata", goos+"-tunnel-"+tt.name+".conf")

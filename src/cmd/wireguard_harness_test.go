@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zeropsio/zcli/src/cmdRunner"
 	"github.com/zeropsio/zcli/src/constants"
 	"github.com/zeropsio/zcli/src/wg"
 )
@@ -26,6 +27,9 @@ type fakeWireGuard struct {
 	ConfigPath string
 	stateDir   string
 	logPath    string
+	// batch runs the root commands of each zcli command together, as on Windows. Batches counts how often they ran.
+	batch   bool
+	Batches int
 }
 
 const fakeWgQuick = `#!/bin/sh
@@ -111,7 +115,17 @@ func (w *fakeWireGuard) host() vpnHost {
 		localAddrFor:      func(netip.Addr) (netip.Addr, error) { return netip.Addr{}, errors.New("no route") },
 		resolverProblem:   func(string) wg.ResolverProblem { return wg.ResolverUnknown },
 		interfaceNetworks: w.interfaceNetworks,
+		rootBatch:         w.batch,
+		runRoot: func(ctx context.Context, cmds []*cmdRunner.ExecCmd) []error {
+			w.Batches++
+			return wg.RunRoot(ctx, cmds)
+		},
 	}
+}
+
+// Batch makes each zcli command run its root commands together, as Windows does after one approval.
+func (w *fakeWireGuard) Batch() {
+	w.batch = true
 }
 
 // addrs lists the addresses of the interfaces that are up and alive. Like a real interface, each keeps the addresses of the config it was started with.
