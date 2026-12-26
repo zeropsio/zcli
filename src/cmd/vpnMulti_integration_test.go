@@ -387,6 +387,7 @@ func TestVpnDown_All(t *testing.T) {
 	assert.NoFileExists(t, f.Wg.TunnelPath(vpnTunnel2))
 }
 
+// A program reads only the exit code, so a tunnel that does not work ends with exit 1.
 func TestVpnUpMulti_SaysWhichHalfOfTheCheckFails(t *testing.T) {
 	requireShell(t)
 	t.Run("the project does not answer", func(t *testing.T) {
@@ -397,7 +398,7 @@ func TestVpnUpMulti_SaysWhichHalfOfTheCheckFails(t *testing.T) {
 
 		res := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi")
 
-		require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+		require.Equalf(t, 1, res.ExitCode, "stderr=%q", res.Stderr)
 		assert.Contains(t, res.Stderr, "does not answer. This network may block WireGuard (UDP to 198.51.100.7:51820)")
 		assert.NotContains(t, res.Stderr, "Services of")
 	})
@@ -409,7 +410,8 @@ func TestVpnUpMulti_SaysWhichHalfOfTheCheckFails(t *testing.T) {
 
 		res := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi")
 
-		require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
+		require.Equalf(t, 1, res.ExitCode, "stderr=%q", res.Stderr)
+		assert.Equal(t, []string{vpnTunnel1}, f.Wg.Up())
 		assert.Contains(t, res.Stderr, "core.zone1.zerops-project does not resolve on this computer. The project's DNS server is fda0:5ef:1:c0de::1")
 	})
 }

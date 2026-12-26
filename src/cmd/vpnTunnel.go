@@ -279,9 +279,9 @@ func (h vpnHost) tunnelUp(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmd
 		worksErr = h.works(ctx, tunnel)
 		return worksErr
 	})
+	// A program reads only the exit code, so a tunnel that does not work ends with an error. It stays up, because its addresses may still work.
 	if worksErr != nil {
-		uxBlocks.PrintWarning(styles.WarningLine(h.whyNotWorking(tunnel, vpnSettings, worksErr)))
-		return nil
+		return errors.New(h.whyNotWorking(tunnel, vpnSettings, worksErr))
 	}
 	h.printConnected(ctx, cmdData, tunnel, i18n.T(i18n.VpnUp))
 	return nil
