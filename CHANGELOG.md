@@ -7,10 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v1.1.6] - 2026-12-23
 
 ### Added
-- `vpn up` can connect a project next to another one: choose CONNECT BOTH in its question, or add `--multi`; the services of such a project have the names `<service>.<zone>.zerops-project` (macOS and Linux)
+- `vpn up` can connect a project next to another one: choose CONNECT BOTH in its question, or add `--multi`; the services of such a project have the names `<service>.<zone>.zerops-project`
 - `vpn status` lists the VPNs of this computer and checks each of them; with a project ID or a VPN name its exit code is 0 only if every VPN of that project answers and its names work
 - `vpn up` refuses a project whose IPv4 network another connected VPN already uses, so that the traffic of one project never reaches another
-- the VPN of a project also answers the long names `<service>.<zone>.zerops-project` (macOS and Linux)
+- the VPN of a project also answers the long names `<service>.<zone>.zerops-project`
 
 ### Changed
 - `vpn up` names the connected project in its question, and without a terminal it names the flags that answer it
@@ -19,10 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - a project's own VPN, made by `--multi`, never waits for a sudo password when there is no terminal to ask on
 - a project's own VPN ends with exit 1 when it does not work, uses MTU 1280 when it is new, and changes its MTU only for a typed `--mtu`
 - on Ubuntu 25.04 and newer, a project's own VPN says what to run when AppArmor blocks wg-quick, as the zerops VPN does
+- on Windows, a VPN command asks for the administrator's approval once, also when it switches projects or disconnects several VPNs; the approval names Windows PowerShell
+- a restart ends a project's own VPN on every system; on Windows the zerops VPN still starts again, as before
 
 ### Fixed
 - `vpn clear` no longer disconnects the VPN of another project, and a key that Zerops no longer has counts as removed
 - `vpn up` no longer waits on Linux for the name of the address that answers its ping
+- on Windows, a refused approval or a session without a desktop ends with a line that says so, instead of an error of PowerShell
+- on Windows, `vpn down` with no VPN connected no longer asks for an approval, and switching projects no longer installs the new VPN while the old one is still being removed
+- on Windows, the VPN of a project without IPv4 starts; its config had an empty address that WireGuard refuses
 
 ## [v1.1.5] - 2026-12-22
 
