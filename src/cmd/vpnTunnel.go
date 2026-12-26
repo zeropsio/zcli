@@ -169,6 +169,7 @@ func (h vpnHost) tunnelUp(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmd
 	dnsSetup := !cmdData.Params.GetBool(vpnFlagSkipDnsSetup)
 	checkInstallation := !cmdData.Params.GetBool(vpnFlagSkipCheckInstallation)
 	mtu := cmdData.Params.GetInt(vpnFlagMtu)
+	typedMtu := cmdData.Params.OnCommandLine(vpnFlagMtu)
 
 	if !wg.TunnelsSupported {
 		return errors.New(i18n.T(i18n.VpnMultiNotSupported))
@@ -196,6 +197,14 @@ func (h vpnHost) tunnelUp(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmd
 	known, _ := findTunnel(tunnels, project.Id.Native())
 	if known.Up && known.ProjectId == "" {
 		return h.foreignTunnelUp(ctx, cmdData, project, known)
+	}
+	// Only a typed --mtu changes the MTU of a tunnel. A new one starts at the minimum of IPv6, because some networks drop packets of 1420 bytes,
+	// and then the tunnel answers the check but large answers never arrive.
+	if !typedMtu {
+		mtu = wg.TunnelMtu
+		if known.ProjectId != "" {
+			mtu = known.Mtu
+		}
 	}
 	knownWorks := known.Up && h.works(ctx, known) == nil
 	if knownWorks && known.DnsSetup == dnsSetup && known.Mtu == mtu {

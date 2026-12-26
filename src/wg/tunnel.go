@@ -24,6 +24,8 @@ import (
 
 const (
 	tunnelHeader = "# zcli "
+	// TunnelMtu is the MTU of a new tunnel without --mtu. 1280 is the smallest MTU of IPv6, so every network carries its packets.
+	TunnelMtu = 1280
 )
 
 var (

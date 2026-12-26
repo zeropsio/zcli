@@ -155,11 +155,30 @@ func TestVpnUpMulti_NewMtuGetsNewSettings(t *testing.T) {
 	f.upMulti()
 	path := f.Wg.TunnelPath(vpnTunnel1)
 
-	res := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi", "--mtu", "1280")
+	res := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi", "--mtu", "1400")
 
 	require.Equalf(t, 0, res.ExitCode, "stderr=%q", res.Stderr)
 	assert.Contains(t, res.Stderr, "gets new settings")
-	assert.Contains(t, f.readFile(path), "MTU = 1280\n")
+	assert.Contains(t, f.readFile(path), "MTU = 1400\n")
+}
+
+// Some networks drop packets of 1420 bytes, and the check passes all the same, so a new tunnel starts at 1280. Only a typed --mtu changes it.
+func TestVpnUpMulti_MtuChangesOnlyWhenTyped(t *testing.T) {
+	requireShell(t)
+	f := newFixture(t)
+	f.upMulti()
+	path := f.Wg.TunnelPath(vpnTunnel1)
+	newTunnel := f.readFile(path)
+
+	typed := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi", "--mtu", "1400", "--skip-vpn-test")
+	plain := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi", "--skip-vpn-test")
+
+	assert.Contains(t, newTunnel, "MTU = 1280\n")
+	require.Equalf(t, 0, typed.ExitCode, "stderr=%q", typed.Stderr)
+	assert.Contains(t, typed.Stderr, "gets new settings")
+	require.Equalf(t, 0, plain.ExitCode, "stderr=%q", plain.Stderr)
+	assert.Contains(t, plain.Stderr, "already connected")
+	assert.Contains(t, f.readFile(path), "MTU = 1400\n")
 }
 
 func TestVpnUpMulti_StartsADeadTunnelAgain(t *testing.T) {
@@ -637,12 +656,12 @@ func TestVpnUpMulti_KeepsTheConfigWhenTheTakeDownFails(t *testing.T) {
 	path := f.Wg.TunnelPath(vpnTunnel1)
 	f.Wg.FailDown()
 
-	refused := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi", "--mtu", "1280")
-	again := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi", "--mtu", "1280")
+	refused := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi", "--mtu", "1400")
+	again := f.Run("vpn", "up", "--project-id", vpnProjectID, "--multi", "--mtu", "1400")
 
 	assert.Equal(t, 1, refused.ExitCode)
 	assert.Contains(t, refused.Stderr, "VPN of vpn-project-1 could not be disconnected")
-	assert.Contains(t, f.readFile(path), "MTU = 1420\n")
+	assert.Contains(t, f.readFile(path), "MTU = 1280\n")
 	assert.Contains(t, again.Stderr, "gets new settings")
 	assert.NotContains(t, again.Stderr, "already connected")
 }
