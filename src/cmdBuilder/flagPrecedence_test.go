@@ -81,6 +81,14 @@ func TestFlagPrecedence(t *testing.T) {
 			wantSet: true,
 		},
 		{name: "slice default", flag: "path-to-file-or-dir", want: []string{"."}},
+		{
+			name:    "empty camelCase value gives way to a kebab-case one",
+			file:    "workingDir: \"\"\nworking-dir: file",
+			flag:    "working-dir",
+			want:    "file",
+			wantSet: true,
+		},
+		{name: "empty slice in a config file keeps the default", file: "pathToFileOrDir: []", flag: "path-to-file-or-dir", want: []string{"."}, wantSet: true},
 		{name: "slice config file", file: "pathToFileOrDir: [a, b]", flag: "path-to-file-or-dir", want: []string{"a", "b"}, wantSet: true},
 		{
 			name:    "slice flag beats env and config file",
