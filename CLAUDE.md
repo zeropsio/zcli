@@ -72,6 +72,7 @@ All terminal output and interactive prompts go through `uxBlock.Blocks` (constru
 2. Wire flags/args, choose `ScopeLevel` if it targets a project/service, and provide `LoggedUserRunFunc` (and/or `GuestRunFunc`).
 3. Register it in `rootCmd()` in `src/cmd/root.go` (or as a child of an existing parent like `serviceCmd`, `projectCmd`, `vpnCmd`).
 4. Add any new user-facing strings to `src/i18n/en.go` and reference them via `i18n.T(...)`.
+5. A command that lists entities declares `.FormatFlag()` and prints with `printer.PrintList`, never its own table or JSON. The `json` tags of the entity are the contract with scripts: tag every field (an untagged one is printed under its Go name), add fields freely, never rename or remove one.
 
 ## Code style
 

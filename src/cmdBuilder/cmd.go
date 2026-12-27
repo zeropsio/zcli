@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/zeropsio/zcli/src/i18n"
+	"github.com/zeropsio/zcli/src/printer"
 	"github.com/zeropsio/zcli/src/terminal"
 )
 
@@ -27,9 +29,10 @@ type Cmd struct {
 	silenceUsage      bool
 	silenceError      bool
 
-	scopeLevel ScopeLevel
-	args       []cmdArg
-	flags      []cmdFlag
+	scopeLevel    ScopeLevel
+	hasFormatFlag bool
+	args          []cmdArg
+	flags         []cmdFlag
 
 	childrenCmds []*Cmd
 }
@@ -170,6 +173,14 @@ func (c *Cmd) BoolFlag(name string, defaultValue bool, description string, auxOp
 func (c *Cmd) HelpFlag(description string, auxOptions ...FlagOption) *Cmd {
 	auxOptions = append(auxOptions, ShortHand("h"))
 	return c.addFlag("help", false, description, auxOptions...)
+}
+
+const formatFlagName = "format"
+
+// FormatFlag lets the user choose the format of the list the command prints with printer.PrintList.
+func (c *Cmd) FormatFlag() *Cmd {
+	c.hasFormatFlag = true
+	return c.StringFlag(formatFlagName, string(printer.FormatTable), i18n.T(i18n.FormatFlag))
 }
 
 func (c *Cmd) addFlag(name string, defaultValue interface{}, description string, auxOptions ...FlagOption) *Cmd {

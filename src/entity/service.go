@@ -10,14 +10,14 @@ import (
 )
 
 type Service struct {
-	Id                          uuid.ServiceStackId
-	ProjectId                   uuid.ProjectId
-	OrgId                       uuid.ClientId
-	Name                        types.String
-	Status                      enum.ServiceStackStatusEnum
-	ServiceTypeId               stringId.ServiceStackTypeId
-	ServiceTypeCategory         enum.ServiceStackTypeCategoryEnum
-	ServiceStackTypeVersionName types.String
+	Id                          uuid.ServiceStackId               `json:"id"`
+	ProjectId                   uuid.ProjectId                    `json:"projectId"`
+	OrgId                       uuid.ClientId                     `json:"orgId"`
+	Name                        types.String                      `json:"name"`
+	Status                      enum.ServiceStackStatusEnum       `json:"status"`
+	ServiceTypeId               stringId.ServiceStackTypeId       `json:"serviceTypeId"`
+	ServiceTypeCategory         enum.ServiceStackTypeCategoryEnum `json:"serviceTypeCategory"`
+	ServiceStackTypeVersionName types.String                      `json:"serviceTypeVersionName"`
 }
 
 var ServiceFields = entityTemplateFields[Service]()

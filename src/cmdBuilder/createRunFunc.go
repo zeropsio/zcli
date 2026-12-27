@@ -79,12 +79,21 @@ func createCmdRunFunc(
 			return err
 		}
 
+		stdoutPrinter := printer.NewPrinter(stdout)
+		if cmd.hasFormatFlag {
+			// Read from the command line only. The ZEROPS_FORMAT env and the format key of a config file already belong to service log, whose values are not valid here.
+			stdoutPrinter, err = stdoutPrinter.WithFormat(cobraCmd.Flag(formatFlagName).Value.String())
+			if err != nil {
+				return err
+			}
+		}
+
 		guestCmdData := &GuestCmdData{
 			CliStorage: cliStorage,
 			UxBlocks:   uxBlocks,
 			Args:       argsMap,
 			Params:     flagParams,
-			Stdout:     printer.NewPrinter(stdout),
+			Stdout:     stdoutPrinter,
 			Stderr:     printer.NewPrinter(stderr),
 
 			PrintHelp: func() {
