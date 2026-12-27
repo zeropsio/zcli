@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/zeropsio/zcli/src/gn"
 	"github.com/zeropsio/zcli/src/i18n"
 	"github.com/zeropsio/zerops-go/dto/output"
+	"golang.org/x/sys/windows/registry"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -55,7 +57,7 @@ func UpCmd(ctx context.Context, filePath string) (err *cmdRunner.ExecCmd) {
 			removeDnsRule(tunnel),
 			"wireguard /installtunnelservice " + psQuote(filePath) + " | Out-Null",
 			// WireGuard only asks Windows to start the tunnel. Start-Service waits until the tunnel runs, or fails.
-			"Start-Service " + psQuote("WireGuardTunnel$"+tunnel),
+			"Start-Service " + psQuote(servicePrefix+tunnel),
 		}
 		if config.Project.Domain != "" {
 			// Windows asks the DNS servers of all interfaces, and each project answers to the short names.
@@ -72,7 +74,8 @@ func UpCmd(ctx context.Context, filePath string) (err *cmdRunner.ExecCmd) {
 		"-Command",
 		"Start-Process", "wireguard",
 		"-Verb", "RunAs",
-		"-ArgumentList "+formatArgumentList("/installtunnelservice", filePath),
+		// Start-Process does not quote the arguments of a list, and the path can have a space.
+		"-ArgumentList "+psQuote("/installtunnelservice "+quote(filePath)),
 	).
 		SetBefore(beforeUp(filePath))
 }
@@ -130,7 +133,13 @@ func beforeUp(zeropsConfPath string) cmdRunner.Func {
 
 func DownCmd(ctx context.Context, _, interfaceName string) (err *cmdRunner.ExecCmd) {
 	if interfaceName != constants.WgInterfaceName {
-		return elevated(ctx, removeDnsRule(interfaceName), uninstallTunnel(interfaceName), "exit $LASTEXITCODE")
+		return elevated(
+			ctx,
+			removeDnsRule(interfaceName),
+			uninstallTunnel(interfaceName),
+			// WireGuard fails if there is no service, and the PowerShell of an interrupted zcli can still run and remove it first.
+			"exit [int]($LASTEXITCODE -and (Get-Service "+psQuote(servicePrefix+interfaceName)+" -ErrorAction Ignore))",
+		)
 	}
 	return cmdRunner.CommandContext(ctx,
 		"powershell",
@@ -152,8 +161,10 @@ func uninstallTunnel(tunnel string) string {
 	return "wireguard /uninstalltunnelservice " + psQuote(tunnel) + " | Out-Null"
 }
 
+// removeDnsRule fails only if the rule stays, because the PowerShell of an interrupted zcli can remove it first.
 func removeDnsRule(tunnel string) string {
-	return "Get-DnsClientNrptRule | Where-Object Comment -eq " + psQuote(tunnel) + " | Remove-DnsClientNrptRule -Force"
+	rule := "Get-DnsClientNrptRule | Where-Object Comment -eq " + psQuote(tunnel)
+	return "try { " + rule + " | Remove-DnsClientNrptRule -Force } catch { if (" + rule + ") { throw } }"
 }
 
 // psQuote also doubles the typographic quotes, because PowerShell takes them for the plain one.
@@ -164,12 +175,37 @@ func psQuote(in string) string {
 // DownConfig is empty, because DownCmd does not read the config.
 const DownConfig = ""
 
+const servicePrefix = "WireGuardTunnel$"
+
+// servicesRoot is a variable for tests.
+var servicesRoot = registry.LOCAL_MACHINE
+
+// interfaceNames adds the --multi tunnels whose process died. They have no interface, but Windows starts their services again after a restart.
+// The VPN without --multi is not added, because its down uninstalls the service also if nothing is connected.
 func interfaceNames() ([]string, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return nil, errors.Wrap(err, "Can't resolve net interfaces")
 	}
-	return gn.TransformSlice(interfaces, func(in net.Interface) string { return in.Name }), nil
+	names := gn.TransformSlice(interfaces, func(in net.Interface) string { return in.Name })
+
+	// Windows does not let a standard user list the services in every session, but their registry key is readable.
+	key, err := registry.OpenKey(servicesRoot, `SYSTEM\CurrentControlSet\Services`, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return nil, errors.Wrap(err, "Can't read the services")
+	}
+	defer key.Close()
+	services, err := key.ReadSubKeyNames(-1)
+	if err != nil {
+		return nil, errors.Wrap(err, "Can't read the services")
+	}
+	for _, service := range services {
+		name, found := strings.CutPrefix(service, servicePrefix)
+		if found && name != constants.WgInterfaceName && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 var vpnTmpl = `{{.Header}}

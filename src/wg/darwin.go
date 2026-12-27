@@ -7,11 +7,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 	"text/template"
 
 	"github.com/pkg/errors"
 	"github.com/zeropsio/zcli/src/cmdRunner"
+	"github.com/zeropsio/zcli/src/constants"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/zeropsio/zcli/src/i18n"
@@ -49,12 +52,12 @@ func DownCmd(ctx context.Context, filePath, _ string) (err *cmdRunner.ExecCmd) {
 	return cmdRunner.CommandContext(ctx, "wg-quick", "down", filePath)
 }
 
+var namesPattern = regexp.MustCompile(`State:/Network/Service/(\S+)/DNS`)
+
+// interfaceNames adds the --multi tunnels that have only their names. An interrupted `wg-quick up` removes the tunnel but not the names.
 func interfaceNames() ([]string, error) {
 	items, err := os.ReadDir(wgRunDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
+	if err != nil && !os.IsNotExist(err) {
 		return nil, errors.Wrap(err, "Cannot read /var/run/wireguard/ dir")
 	}
 	var names []string
@@ -64,6 +67,14 @@ func interfaceNames() ([]string, error) {
 		}
 		if name, found := strings.CutSuffix(i.Name(), ".name"); found {
 			names = append(names, name)
+		}
+	}
+	list := exec.CommandContext(context.Background(), "scutil")
+	list.Stdin = strings.NewReader("list State:/Network/Service/" + constants.WgInterfaceName + "-.*/DNS\n")
+	keys, _ := list.Output()
+	for _, match := range namesPattern.FindAllStringSubmatch(string(keys), -1) {
+		if !slices.Contains(names, match[1]) {
+			names = append(names, match[1])
 		}
 	}
 	return names, nil

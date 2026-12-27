@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vpn clear` no longer disconnects the VPN of another project
 - on macOS, a project connected without `--multi` also has the names `<service>.<zone>.zerops-project`, as on Linux and Windows
 
+### Fixed
+- on Windows, `vpn up` connects if the path of its config has a space, for example in the user name
+
 ## [v1.1.6] - 2026-12-27
 
 ### Changed
