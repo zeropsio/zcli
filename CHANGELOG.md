@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v1.1.6] - 2026-12-23
+## [v1.1.6] - 2026-12-27
 
 ### Changed
 - a command is refused if the command line names two different projects or two different services
@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - if the scoped project was deleted, commands warn and offer the project selector instead of running with an empty project ID
 - a failed lookup of a service or of its project is reported instead of being ignored
 - `project scope` works in a directory without `.zcli.yml`
+- if AppArmor blocks `wg-quick`, `vpn up` and `vpn down` print the two commands that solve it
 
 ## [v1.1.5] - 2026-12-22
 
