@@ -52,7 +52,8 @@ func UpCmd(ctx context.Context, filePath string) (err *cmdRunner.ExecCmd) {
 		"-Command",
 		"Start-Process", "wireguard",
 		"-Verb", "RunAs",
-		"-ArgumentList "+formatArgumentList("/installtunnelservice", filePath),
+		// Start-Process joins the items of -ArgumentList with spaces and does not quote them, so the path has its own quotes.
+		"-ArgumentList "+psQuote("/installtunnelservice "+quote(filePath)),
 	).
 		SetBefore(beforeUp(filePath))
 }
@@ -161,4 +162,9 @@ func formatArgumentList(args ...string) string {
 
 func quote(in string) string {
 	return `"` + in + `"`
+}
+
+// psQuote also doubles the typographic single quotes, because PowerShell takes them for the plain one.
+func psQuote(in string) string {
+	return "'" + strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛").Replace(in) + "'"
 }

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `vpn clear` of one project no longer disconnects the VPN of another project, if zcli can tell which project is connected
+- on Windows, `vpn up` connects also if the path of the config has a space, for example in the user name
 
 ## [v1.1.6] - 2026-12-27
 
