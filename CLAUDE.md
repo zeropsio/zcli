@@ -59,7 +59,7 @@ All terminal output and interactive prompts go through `uxBlock.Blocks` (constru
 
 - `src/archiveClient` — packs source for `service deploy`/`service push`, honoring `.gitignore` and a `deploy-git-folder` flag.
 - `src/yamlReader` — reads `zerops.yaml` (or a path passed via `--zerops-yaml-path`).
-- `src/wg` + `src/nettools` — WireGuard interface management for `zcli vpn` (`InterfaceExists`, key handling, etc.); requires the `wireguard` and `ping` binaries on the host.
+- `src/wg` + `src/nettools` — WireGuard interface management for `zcli vpn` (`Tunnels`, key handling, etc.); requires the `wireguard` and `ping` binaries on the host.
 - `src/serviceLogs` — streaming/log retrieval used by `zcli service log`.
 - `src/i18n` — message catalog (`en.go`); all user-visible strings use `i18n.T(i18n.<Key>, args...)`. Add new strings to `en.go` rather than inlining literals.
 - `src/flagParams` — typed param reader (`Params.GetBool/GetString/...`) bound from Cobra flags inside the run func.

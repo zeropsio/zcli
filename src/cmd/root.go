@@ -10,7 +10,6 @@ import (
 	"github.com/zeropsio/zcli/src/i18n"
 	"github.com/zeropsio/zcli/src/printer"
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
-	"github.com/zeropsio/zcli/src/wg"
 	"github.com/zeropsio/zerops-go/errorCode"
 )
 
@@ -79,11 +78,11 @@ func rootCmd() *cmdBuilder.Cmd {
 			}
 
 			var vpnStatusText string
-			vpnActive, err := wg.InterfaceExists()
+			tunnels, err := vpnTunnelNames()
 			if err != nil {
 				return err
 			}
-			if vpnActive {
+			if len(tunnels) > 0 {
 				vpnStatusText = i18n.T(i18n.VpnCheckingConnectionIsActive)
 			} else {
 				vpnStatusText = i18n.T(i18n.VpnCheckingConnectionIsNotActive)

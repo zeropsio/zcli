@@ -264,11 +264,38 @@ at https://docs.zerops.io/references/cli for further details.`,
 	VpnCheckingConnection:    "Checking VPN connection",
 	VpnPingFailed: fmt.Sprintf("Wireguard adapter was created, but we are not able to establish a connection,"+
 		"this could indicate a problem on our side. Please contact our support team via %s, %s or join our discord %s.", CustomerSupportLink, CustomerSupportEmail, DiscordCommunityLink),
+	VpnSwitchPrompt: "VPN of %s is connected. Do you want to disconnect it and connect %s [%s]?\n\n" +
+		"CONNECT BOTH: names like db.zerops stay with the connected project, the new one gets longer names.", // values: connected project, project name, projectId
+	VpnActiveNoTerminal:       "VPN of %s is connected. Add --multi to connect %s [%s] beside it, or --auto-disconnect to disconnect it first.", // values: connected project, project name, projectId
+	VpnActiveSameNoTerminal:   "VPN of %s is already connected. Add --auto-disconnect to connect it again.",                                     // values: connected project
+	VpnMultiAndAutoDisconnect: "Use either --multi or --auto-disconnect, not both.",
+	VpnAlreadyConnected:       "VPN of %s [%s] is already connected. To connect it with other flags, disconnect it first.",                                // values: project name, projectId
+	VpnConnectedWithoutMulti:  "VPN of %s [%s] is already connected without --multi, so its services are called <service>.zerops.",                        // values: project name, projectId
+	VpnMultiNames:             "Services of %s [%s] are called <service>.%s. Names such as db.zerops lead only to the project connected without --multi.", // values: project name, projectId, domain
+	VpnWaiting:                "Waiting for another zcli to finish.",
+	VpnInvalidZone:            "Invalid public zone [%s] of project [%s].",                                        // values: publicZone, projectId
+	VpnForeignConfig:          "To connect %s [%s], zCLI would overwrite %s. Move the file away, then try again.", // values: project name, projectId, file path
+	VpnUnknownProject:         "zCLI does not know the project of a connected VPN. Select it in `zcli vpn down`, or disconnect all using `zcli vpn down --all`, then try again.",
+	VpnUnknownProjectName:     "an unknown project",
+	VpnSameNetwork:            "%s [%s] has the network %s, and so has %s, which is connected. Disconnect that one using `zcli vpn down %s`, then try again.",                                   // values: project name, projectId, network, connected project, its projectId
+	VpnNoNames:                "VPN is connected, but this computer does not find the names <service>.%s. The DNS server of the project is %s. To use only IP addresses, add --skip-dns-setup.", // values: domain, dnsServer
+
+	// vpn status
+	CmdHelpVpnStatus:   "Help for the vpn status command.",
+	CmdDescVpnStatus:   "Shows the connected projects and the names of their services.",
+	VpnNoneConnected:   "No VPN is connected.",
+	VpnStatusConnected: "connected",
+	VpnStatusNoAnswer:  "does not answer",
+	VpnStatusUnknown:   "unknown",
 
 	// vpn down
-	CmdHelpVpnDown: "Help for the vpn down command.",
-	CmdDescVpnDown: "Disconnects from the Zerops VPN.",
-	VpnDown:        "VPN disconnected",
+	CmdHelpVpnDown:    "Help for the vpn down command.",
+	CmdDescVpnDown:    "Disconnects from the Zerops VPN. If several projects are connected, pass the ID of one or select it.",
+	VpnDown:           "VPN disconnected",
+	VpnDownAll:        "Disconnect all",
+	VpnNotConnected:   "Pass the ID of a connected project, or --all. Connected: %s.", // values: connected projects
+	VpnReplaced:       "Another zcli connected a different project meanwhile, and that one stays connected. Try again.",
+	VpnStillConnected: "Still connected",
 
 	// vpn shared
 	VpnWgQuickIsNotInstalled:        "wg-quick is not installed, please visit https://www.wireguard.com/install/",
@@ -300,6 +327,8 @@ at https://docs.zerops.io/references/cli for further details.`,
 	ServiceIdFlag:         "If you have access to more than one service, you must specify the service ID for which the\ncommand is to be executed.",
 	ProjectIdFlag:         "If you have access to more than one project, you must specify the project ID for which the\ncommand is to be executed.",
 	VpnAutoDisconnectFlag: "If set, zCLI will automatically disconnect from the VPN if it is already connected.",
+	VpnMultiFlag:          "If set, zCLI connects the project beside the connected ones, with MTU 1280 by default.\nNames such as db.zerops lead only to the project connected without --multi, the services of this one\nhave names such as db.<zone>.zerops-project. Use \"zcli vpn status\" to see them.",
+	VpnDownAllFlag:        "If set, zCLI disconnects all connected projects. A script that passes neither --all nor a project ID\ndisconnects only the project connected without --multi.",
 	VpnMtuFlag:            "If set, Wireguard interface will use this value for MTU. If VPN is not working, try a lower value.",
 	VerboseFlag:           "If set, additional data will be logged to the zcli debug log file.",
 	ZeropsYamlSetup:       "Choose setup to be used from zerops.yml.",

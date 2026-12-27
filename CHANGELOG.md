@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.2.0] - 2026-12-27
+
+### Added
+- `vpn up --multi` connects a project beside the connected ones, and its services are called `<service>.<zone>.zerops-project`
+- if another project is connected, the question of `vpn up` offers CONNECT BOTH
+- `vpn status` shows the connected projects, the names of their services and whether each VPN works
+- `vpn down` accepts a project ID or `--all`, and lets you select if several projects are connected
+- `vpn clear` accepts a project ID as an argument
+
+### Changed
+- if another project is connected, the question of `vpn up` names it, and without a terminal the error names the flags to add
+- `vpn clear` no longer disconnects the VPN of another project
+- on macOS, a project connected without `--multi` also has the names `<service>.<zone>.zerops-project`, as on Linux and Windows
+
 ## [v1.1.6] - 2026-12-27
 
 ### Changed

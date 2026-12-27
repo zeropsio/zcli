@@ -7,11 +7,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"text/template"
 
 	"github.com/pkg/errors"
 	"github.com/zeropsio/zcli/src/cmdRunner"
-	"github.com/zeropsio/zcli/src/constants"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/zeropsio/zcli/src/i18n"
@@ -49,38 +49,59 @@ func DownCmd(ctx context.Context, filePath, _ string) (err *cmdRunner.ExecCmd) {
 	return cmdRunner.CommandContext(ctx, "wg-quick", "down", filePath)
 }
 
-func InterfaceExists() (bool, error) {
+func interfaceNames() ([]string, error) {
 	items, err := os.ReadDir(wgRunDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return false, nil
+			return nil, nil
 		}
-		return false, errors.Wrap(err, "Cannot read /var/run/wireguard/ dir")
+		return nil, errors.Wrap(err, "Cannot read /var/run/wireguard/ dir")
 	}
+	var names []string
 	for _, i := range items {
 		if i.Type()&os.ModeSocket != 0 {
 			continue
 		}
-		if i.Name() == constants.WgInterfaceName+".name" {
-			return true, nil
+		if name, found := strings.CutSuffix(i.Name(), ".name"); found {
+			names = append(names, name)
 		}
 	}
-	return false, nil
+	return names, nil
 }
 
-var vpnTmpl = `
+// wg-quick runs removeNames before it removes the tunnel. If it ran it last and was interrupted, the names would stay, and each lookup would wait 30 seconds.
+// wg-quick replaces %I with the name of the tunnel, so the line is the same in every config.
+const removeNames = `PreDown = printf 'remove State:/Network/Service/%I/DNS\n' | scutil
+`
+
+// DownConfig is enough to disconnect a tunnel whose config is in the directory of another user.
+const DownConfig = "[Interface]\n" + removeNames
+
+// vpnTmpl sets the server of the long names with scutil, because a file in /etc/resolver stays after a restart, and then each lookup waits 30 seconds.
+// The names are the last step of the up, because an interrupted wg-quick removes only the tunnel.
+// In its commands, \043 stands for #, which starts a comment in the config.
+// The route that it deletes leads to the own address of this computer, and a service of another project can have the same address.
+var vpnTmpl = `{{.Header}}
 [Interface]
 PrivateKey = {{.PrivateKey}}
 MTU = {{.Mtu}}
 
 Address = {{if .AssignedIpv4Address}}{{.AssignedIpv4Address}}/32{{end}}, {{.AssignedIpv6Address}}/128
+{{if and .Header .AssignedIpv4Address -}}
+PostUp = route -q -n delete -host {{.AssignedIpv4Address}} || true
+{{end -}}
 {{if .DnsSetup -}}
+{{if not .Header -}}
 PostUp = mkdir -p /etc/resolver 
 PostUp = echo "nameserver {{.Ipv4NetworkGateway}}" > /etc/resolver/zerops 
 PostUp = echo "domain zerops" >> /etc/resolver/zerops
 PostUp = echo "search zerops" >> /etc/resolver/zerops
 PostDown = rm /etc/resolver/zerops 
-{{end}}
+{{end -}}
+PostUp = printf 'd.init\nd.add ServerAddresses * {{.DnsServer}}\nd.add SupplementalMatchDomains * {{.Domain}}\nd.add SupplementalMatchDomainsNoSearch \043 1\nset State:/Network/Service/%I/DNS\n' | scutil
+{{end -}}
+{{if or .Header .DnsSetup -}}
+` + removeNames + `{{end}}
 
 [Peer]
 PublicKey = {{.PublicKey}}

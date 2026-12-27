@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -13,10 +14,14 @@ import (
 	"github.com/zeropsio/zcli/src/cmdRunner"
 	"github.com/zeropsio/zcli/src/constants"
 	"github.com/zeropsio/zcli/src/entity"
+	"github.com/zeropsio/zcli/src/entity/repository"
 	"github.com/zeropsio/zcli/src/file"
+	"github.com/zeropsio/zcli/src/flagParams"
 	"github.com/zeropsio/zcli/src/i18n"
 	"github.com/zeropsio/zcli/src/nettools"
+	"github.com/zeropsio/zcli/src/terminal"
 	"github.com/zeropsio/zcli/src/uxBlock"
+	"github.com/zeropsio/zcli/src/uxBlock/models/prompt"
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
 	"github.com/zeropsio/zcli/src/uxHelpers"
 	"github.com/zeropsio/zcli/src/wg"
@@ -32,6 +37,8 @@ const vpnCheckAddress = "logger.core.zerops"
 const (
 	vpnFlagMtu                   = "mtu"
 	vpnFlagAutoDisconnect        = "auto-disconnect"
+	vpnFlagMulti                 = "multi"
+	vpnFlagAll                   = "all"
 	vpnFlagSkipDnsSetup          = "skip-dns-setup"
 	vpnFlagSkipVpnTest           = "skip-vpn-test"
 	vpnFlagSkipCheckInstallation = "skip-check-installation"
@@ -47,6 +54,7 @@ func vpnUpCmd() *cmdBuilder.Cmd {
 		Arg(cmdBuilder.ProjectArgName, cmdBuilder.OptionalArg()).
 		IntFlag(vpnFlagMtu, 1420, i18n.T(i18n.VpnMtuFlag)).
 		BoolFlag(vpnFlagAutoDisconnect, false, i18n.T(i18n.VpnAutoDisconnectFlag)).
+		BoolFlag(vpnFlagMulti, false, i18n.T(i18n.VpnMultiFlag)).
 		BoolFlag(vpnFlagSkipDnsSetup, false, "skip DNS configuration - you will need to use IP addresses to connect to services instead of domain names").
 		BoolFlag(vpnFlagSkipVpnTest, false, "skip VPN connectivity test after connection is established").
 		BoolFlag(vpnFlagSkipCheckInstallation, false, "skip WireGuard installation check").
@@ -62,31 +70,35 @@ func vpnUpCmd() *cmdBuilder.Cmd {
 				return err
 			}
 
-			vpnActive, err := wg.InterfaceExists()
+			if typedFlag(cmdData.Params, vpnFlagMulti) {
+				if typedFlag(cmdData.Params, vpnFlagAutoDisconnect) {
+					return errors.New(i18n.T(i18n.VpnMultiAndAutoDisconnect))
+				}
+				return connectMultiVpn(ctx, cmdData, project)
+			}
+
+			vpns, err := connectedVpns(cmdData.VpnKeys)
 			if err != nil {
 				return err
 			}
-			if vpnActive {
-				if cmdData.Params.GetBool(vpnFlagAutoDisconnect) {
-					if err := disconnectVpn(ctx, uxBlocks, dnsSetup, checkInstallation); err != nil {
-						return err
-					}
-				} else {
-					confirmed, err := uxHelpers.YesNoPrompt(
-						ctx,
-						"VPN is active, do you want to disconnect?",
-					)
+			if active, connected := findVpn(vpns, constants.WgInterfaceName); connected {
+				answer := vpnReplace
+				if !cmdData.Params.GetBool(vpnFlagAutoDisconnect) {
+					answer, err = askAboutActiveVpn(ctx, cmdData, active, project)
 					if err != nil {
 						return err
 					}
-					if !confirmed {
-						cmdData.UxBlocks.PrintInfoText("VPN is still connected")
-						return nil
-					}
-
-					if err := disconnectVpn(ctx, uxBlocks, dnsSetup, checkInstallation); err != nil {
+				}
+				switch answer {
+				case vpnConnectBoth:
+					return connectMultiVpn(ctx, cmdData, project)
+				case vpnReplace:
+					if err := disconnectVpn(ctx, uxBlocks, active, dnsSetup, checkInstallation); err != nil {
 						return err
 					}
+				default:
+					cmdData.UxBlocks.PrintInfoText("VPN is still connected")
+					return nil
 				}
 			}
 
@@ -135,6 +147,10 @@ func vpnUpCmd() *cmdBuilder.Cmd {
 				return err
 			}
 
+			if err := checkVpnNetwork(ctx, cmdData, vpns, constants.WgInterfaceName, project, vpnSettings); err != nil {
+				return err
+			}
+
 			if err := wg.CheckWgInstallation(checkInstallation, dnsSetup); err != nil {
 				return err
 			}
@@ -147,7 +163,7 @@ func vpnUpCmd() *cmdBuilder.Cmd {
 
 			if vpnTest && dnsSetup {
 				// wait for the vpn to be up
-				if isVpnUp(ctx, uxBlocks, 6) {
+				if waitForVpn(ctx, uxBlocks, 6, pingVpn) == nil {
 					uxBlocks.PrintInfo(styles.SuccessLine(i18n.T(i18n.VpnUp)))
 				} else {
 					uxBlocks.PrintWarning(styles.WarningLine(i18n.T(i18n.VpnPingFailed)))
@@ -158,27 +174,71 @@ func vpnUpCmd() *cmdBuilder.Cmd {
 		})
 }
 
-func isVpnUp(ctx context.Context, uxBlocks *uxBlock.Blocks, attempts int) bool {
+// typedFlag ignores .zcli.yml and environment variables. From there, --multi and --all would change what the VPN commands in existing scripts do.
+func typedFlag(params flagParams.ParamsReader, name string) bool {
+	return params.OnCommandLine(name) && params.GetBool(name)
+}
+
+const (
+	vpnKeep = iota
+	vpnReplace
+	vpnConnectBoth
+)
+
+// askAboutActiveVpn returns the place of the answer in the dialog.
+func askAboutActiveVpn(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData, active connectedVpn, project entity.Project) (int, error) {
+	activeName := vpnProjectName(ctx, cmdData, active)
+	question, answers := i18n.T(i18n.VpnSwitchPrompt, activeName, project.Name, project.Id), []string{vpnKeep: "NO", vpnReplace: "YES", vpnConnectBoth: "CONNECT BOTH"}
+	noTerminal := i18n.T(i18n.VpnActiveNoTerminal, activeName, project.Name, project.Id)
+	if active.project.Id == project.Id {
+		question, answers = i18n.T(i18n.VpnDisconnectionPrompt), answers[:vpnConnectBoth]
+		noTerminal = i18n.T(i18n.VpnActiveSameNoTerminal, activeName)
+	}
+	if !terminal.IsTerminal() {
+		return vpnKeep, errors.New(noTerminal)
+	}
+	return uxBlock.Run(prompt.NewRoot(ctx, question, answers), prompt.GetChoiceCursor)
+}
+
+// vpnProjectName returns the name with the ID, because projects of different organizations can have the same name.
+func vpnProjectName(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData, vpn connectedVpn) string {
+	if vpn.project.Id == "" {
+		return i18n.T(i18n.VpnUnknownProjectName)
+	}
+	name := vpn.project.Name
+	if name == "" {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if project, err := repository.GetProjectById(ctx, cmdData.RestApiClient, vpn.project.Id); err == nil {
+			name = project.Name.Native()
+		}
+	}
+	return strings.TrimSpace(name + " [" + vpn.project.Id.Native() + "]")
+}
+
+func pingVpn(ctx context.Context) error {
+	return nettools.Ping(ctx, vpnCheckAddress)
+}
+
+func waitForVpn(ctx context.Context, uxBlocks *uxBlock.Blocks, attempts int, check func(ctx context.Context) error) error {
 	p := []uxHelpers.Process{
 		{
-			F: func(ctx context.Context, _ *uxHelpers.Process) error {
+			F: func(ctx context.Context, _ *uxHelpers.Process) (err error) {
 				for i := 0; i < attempts; i++ {
-					err := nettools.Ping(ctx, vpnCheckAddress)
+					err = check(ctx)
 					if err == nil {
 						return nil
 					}
 
 					time.Sleep(time.Millisecond * 500)
 				}
-				return errors.New(i18n.T(i18n.VpnPingFailed))
+				return err
 			},
 			RunningMessage: i18n.T(i18n.VpnCheckingConnection),
 		},
 	}
 
-	err := uxHelpers.ProcessCheckWithSpinner(ctx, uxBlocks, p)
-
-	return err == nil
+	return uxHelpers.ProcessCheckWithSpinner(ctx, uxBlocks, p)
 }
 
 // postProjectVpn registers the key and returns the VPN setup. The API asks for sudo mode only for a new key.

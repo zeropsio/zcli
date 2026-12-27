@@ -17,7 +17,12 @@ func GetOneSelectedFunc(model tea.Model) (int, error) {
 	if m.IsMultiSelect() {
 		return 0, errors.New("unexpected multiselect in singular value getter")
 	}
-	return m.Selected()[0], nil
+	selected := m.Selected()
+	// SIGTERM ends the program without a choice.
+	if len(selected) == 0 {
+		return 0, models.ErrCtrlC
+	}
+	return selected[0], nil
 }
 
 func GetMultipleSelectedFunc(model tea.Model) ([]int, error) {

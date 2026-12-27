@@ -47,6 +47,26 @@ func GenerateConfig(f io.Writer, privateKey wgtypes.Key, vpnSettings output.Proj
 }
 
 func UpCmd(ctx context.Context, filePath string) (err *cmdRunner.ExecCmd) {
+	if config, err := ReadConfig(filePath); err == nil && config.Project.Id != "" {
+		tunnel := strings.TrimSuffix(filepath.Base(filePath), ".conf")
+		commands := []string{
+			// If a later command fails, the tunnel does not stay installed.
+			"trap { " + uninstallTunnel(tunnel) + "; exit 1 }",
+			removeDnsRule(tunnel),
+			"wireguard /installtunnelservice " + psQuote(filePath) + " | Out-Null",
+			// WireGuard only asks Windows to start the tunnel. Start-Service waits until the tunnel runs, or fails.
+			"Start-Service " + psQuote("WireGuardTunnel$"+tunnel),
+		}
+		if config.Project.Domain != "" {
+			// Windows asks the DNS servers of all interfaces, and each project answers to the short names.
+			// So the config has no DNS server, and a rule sends only the names of the project to its server.
+			commands = append(
+				commands,
+				"Add-DnsClientNrptRule -Namespace "+psQuote("."+config.Project.Domain)+" -NameServers "+psQuote(config.Project.DnsServer.String())+" -Comment "+psQuote(tunnel),
+			)
+		}
+		return elevated(ctx, commands...)
+	}
 	return cmdRunner.CommandContext(ctx,
 		"powershell",
 		"-Command",
@@ -109,6 +129,9 @@ func beforeUp(zeropsConfPath string) cmdRunner.Func {
 }
 
 func DownCmd(ctx context.Context, _, interfaceName string) (err *cmdRunner.ExecCmd) {
+	if interfaceName != constants.WgInterfaceName {
+		return elevated(ctx, removeDnsRule(interfaceName), uninstallTunnel(interfaceName), "exit $LASTEXITCODE")
+	}
 	return cmdRunner.CommandContext(ctx,
 		"powershell",
 		"-Command",
@@ -118,24 +141,44 @@ func DownCmd(ctx context.Context, _, interfaceName string) (err *cmdRunner.ExecC
 	)
 }
 
-func InterfaceExists() (bool, error) {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return false, errors.Wrap(err, "Can't resolve net interfaces")
-	}
-	_, found := gn.FindFirst(interfaces, func(in net.Interface) bool {
-		return in.Name == constants.WgInterfaceName
-	})
-	return found, nil
+// elevated runs PowerShell commands as administrator after one approval. The first one that fails ends them, and the exit code tells it.
+func elevated(ctx context.Context, commands ...string) *cmdRunner.ExecCmd {
+	arguments := "-NoProfile -Command " + quote("$ErrorActionPreference = 'Stop'; "+strings.Join(commands, "; "))
+	script := "exit (Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList " + psQuote(arguments) + ").ExitCode"
+	return cmdRunner.CommandContext(ctx, "powershell", "-Command", script)
 }
 
-var vpnTmpl = `
+func uninstallTunnel(tunnel string) string {
+	return "wireguard /uninstalltunnelservice " + psQuote(tunnel) + " | Out-Null"
+}
+
+func removeDnsRule(tunnel string) string {
+	return "Get-DnsClientNrptRule | Where-Object Comment -eq " + psQuote(tunnel) + " | Remove-DnsClientNrptRule -Force"
+}
+
+// psQuote also doubles the typographic quotes, because PowerShell takes them for the plain one.
+func psQuote(in string) string {
+	return "'" + strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛").Replace(in) + "'"
+}
+
+// DownConfig is empty, because DownCmd does not read the config.
+const DownConfig = ""
+
+func interfaceNames() ([]string, error) {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return nil, errors.Wrap(err, "Can't resolve net interfaces")
+	}
+	return gn.TransformSlice(interfaces, func(in net.Interface) string { return in.Name }), nil
+}
+
+var vpnTmpl = `{{.Header}}
 [Interface]
 PrivateKey = {{.PrivateKey}}
 MTU = {{.Mtu}}
 
 Address = {{if .AssignedIpv4Address}}{{.AssignedIpv4Address}}/32{{end}}, {{.AssignedIpv6Address}}/128
-{{if .DnsSetup -}}
+{{if and .DnsSetup (not .Header) -}}
 DNS = {{.Ipv4NetworkGateway}}, zerops
 ### Alternative DNS
 # PostUp = powershell -command "Add-DnsClientNrptRule -Namespace 'zerops' -NameServers '{{.Ipv4NetworkGateway}}'"

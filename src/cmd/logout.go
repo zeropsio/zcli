@@ -10,7 +10,6 @@ import (
 	"github.com/zeropsio/zcli/src/loginSession"
 	"github.com/zeropsio/zcli/src/uxBlock"
 	"github.com/zeropsio/zcli/src/uxBlock/styles"
-	"github.com/zeropsio/zcli/src/wg"
 	"github.com/zeropsio/zcli/src/zeropsRestApiClient"
 )
 
@@ -36,12 +35,14 @@ func logoutCmd() *cmdBuilder.Cmd {
 			}
 
 			uxBlocks.PrintInfo(styles.InfoLine(i18n.T(i18n.LogoutVpnDisconnecting)))
-			vpnActive, err := wg.InterfaceExists()
+			vpns, err := connectedVpns(nil)
 			if err != nil {
 				return err
 			}
-			if vpnActive {
-				_ = disconnectVpn(ctx, uxBlocks, false, false)
+			for _, vpn := range vpns {
+				if vpn.ours() {
+					_ = disconnectVpn(ctx, uxBlocks, vpn, false, false)
+				}
 			}
 
 			switch {
