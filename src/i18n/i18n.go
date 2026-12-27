@@ -241,6 +241,9 @@ const (
 	CmdDescVpnDown = "CmdDescVpnDown"
 	VpnDown        = "VpnDown"
 
+	// vpn clear
+	VpnClearOtherProjectConnected = "VpnClearOtherProjectConnected"
+
 	// vpn shared
 	VpnWgQuickIsNotInstalled        = "VpnWgQuickIsNotInstalled"
 	VpnResolveCtlIsNotInstalled     = "VpnResolveCtlIsNotInstalled"

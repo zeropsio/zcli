@@ -2,7 +2,9 @@ package wg
 
 import (
 	"net"
+	"net/netip"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -23,6 +25,46 @@ func ExplainWgQuickError(err error) error {
 		return err
 	}
 	return errors.New(err.Error() + "\n" + i18n.T(i18n.VpnWgQuickAppArmor))
+}
+
+// ConnectedKey returns the private key of the config if this computer has every address of the config, so the VPN of the config is connected.
+// vpn config writes the same file without connecting, so the file alone does not tell which VPN is connected.
+func ConnectedKey(filePath string) (string, bool) {
+	content, err := os.ReadFile(filePath)
+	if err != nil {
+		return "", false
+	}
+	var privateKey string
+	var addresses []netip.Addr
+	for line := range strings.Lines(string(content)) {
+		name, value, _ := strings.Cut(line, "=")
+		switch strings.TrimSpace(name) {
+		case "PrivateKey":
+			privateKey = strings.TrimSpace(value)
+		case "Address":
+			for address := range strings.SplitSeq(value, ",") {
+				if prefix, err := netip.ParsePrefix(strings.TrimSpace(address)); err == nil {
+					addresses = append(addresses, prefix.Addr())
+				}
+			}
+		}
+	}
+	interfaceAddresses, err := net.InterfaceAddrs()
+	if err != nil || privateKey == "" || len(addresses) == 0 {
+		return "", false
+	}
+	var own []netip.Addr
+	for _, address := range interfaceAddresses {
+		if prefix, err := netip.ParsePrefix(address.String()); err == nil {
+			own = append(own, prefix.Addr())
+		}
+	}
+	for _, address := range addresses {
+		if !slices.Contains(own, address) {
+			return "", false
+		}
+	}
+	return privateKey, true
 }
 
 type TemplateData struct {

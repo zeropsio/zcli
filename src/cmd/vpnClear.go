@@ -5,16 +5,21 @@ import (
 
 	"github.com/zeropsio/zcli/src/cliStorage"
 	"github.com/zeropsio/zcli/src/cmdBuilder"
+	"github.com/zeropsio/zcli/src/constants"
+	"github.com/zeropsio/zcli/src/entity"
+	"github.com/zeropsio/zcli/src/i18n"
+	"github.com/zeropsio/zcli/src/wg"
 	"github.com/zeropsio/zerops-go/dto/input/body"
 	"github.com/zeropsio/zerops-go/dto/input/path"
 	"github.com/zeropsio/zerops-go/types"
+	"github.com/zeropsio/zerops-go/types/uuid"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 func vpnClearCmd() *cmdBuilder.Cmd {
 	return cmdBuilder.NewCmd().
 		Use("clear").
-		Short("Disconnects Zerops VPN, removes registered public key from the project via API and deletes locally stored wg key.").
+		Short("Disconnects the VPN of the project, removes its registered public key from the project via API and deletes the locally stored wg key.").
 		ScopeLevel(cmdBuilder.ScopeProject()).
 		HelpFlag("Help for the 'vpn clear' command.").
 		LoggedUserRunFunc(func(ctx context.Context, cmdData *cmdBuilder.LoggedUserCmdData) error {
@@ -23,7 +28,9 @@ func vpnClearCmd() *cmdBuilder.Cmd {
 				return err
 			}
 
-			if vpnDownErr := disconnectVpn(ctx, cmdData.UxBlocks, false, false); vpnDownErr != nil {
+			if otherProjectId, ok := otherConnectedProject(cmdData.CliStorage.Data().ProjectVpnKeyRegistry, project.Id); ok {
+				cmdData.UxBlocks.PrintInfoText(i18n.T(i18n.VpnClearOtherProjectConnected, otherProjectId))
+			} else if vpnDownErr := disconnectVpn(ctx, cmdData.UxBlocks, false, false); vpnDownErr != nil {
 				cmdData.UxBlocks.PrintWarningTextf("vpn down: %s", vpnDownErr)
 			}
 
@@ -59,4 +66,23 @@ func vpnClearCmd() *cmdBuilder.Cmd {
 
 			return nil
 		})
+}
+
+// otherConnectedProject returns the project whose key the connected VPN uses, if it is not the given project.
+// If the project of the connected VPN cannot be told, clear disconnects it, because sudo or another user could have connected the given project.
+func otherConnectedProject(registry map[uuid.ProjectId]entity.VpnKey, projectId uuid.ProjectId) (uuid.ProjectId, bool) {
+	filePath, _, err := constants.WgConfigFilePath()
+	if err != nil {
+		return "", false
+	}
+	privateKey, connected := wg.ConnectedKey(filePath)
+	if !connected {
+		return "", false
+	}
+	for id, vpnKey := range registry {
+		if vpnKey.Key == privateKey {
+			return id, id != projectId
+		}
+	}
+	return "", false
 }

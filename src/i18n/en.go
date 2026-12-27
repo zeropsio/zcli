@@ -270,6 +270,9 @@ at https://docs.zerops.io/references/cli for further details.`,
 	CmdDescVpnDown: "Disconnects from the Zerops VPN.",
 	VpnDown:        "VPN disconnected",
 
+	// vpn clear
+	VpnClearOtherProjectConnected: "VPN of project %s stays connected",
+
 	// vpn shared
 	VpnWgQuickIsNotInstalled:        "wg-quick is not installed, please visit https://www.wireguard.com/install/",
 	VpnResolveCtlIsNotInstalled:     "resolvectl is not installed, please install systemd-resolved or equivalent for your distribution",
