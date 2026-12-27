@@ -132,10 +132,12 @@ func TestServiceDeleteCommand_TypedProjectBeatsDefaultService(t *testing.T) {
 	f.SeedLogin("test-token")
 	deleted := registerServiceDeleteStubs(f, []string{pushProjectID, deleteOtherProjectID}, deleteOtherProjectID, deleteOtherServiceID)
 
-	res := f.Run("service", "delete", "--confirm", "--project-id", pushProjectID)
+	for _, projectId := range []string{pushProjectID, ""} {
+		res := f.Run("service", "delete", "--confirm", "--project-id", projectId)
 
-	requireNonZeroExit(t, res)
-	require.Empty(t, deleted())
+		requireNonZeroExit(t, res)
+		require.Empty(t, deleted())
+	}
 }
 
 // TestServiceDeleteCommand_NoService checks that nothing is deleted if the typed service is empty or a lookup fails.

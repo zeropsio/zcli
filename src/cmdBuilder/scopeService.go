@@ -71,6 +71,10 @@ func (s *serviceScope) LoadSelectedScope(ctx context.Context, cmd *Cmd, cmdData 
 	if (flagTyped || hasArg) && (!flagTyped || serviceId == "") && (!hasArg || serviceIdOrName[0] == "") {
 		return errors.New(i18n.T(i18n.ErrorEmptyServiceId))
 	}
+	// A service id from an env or a config file does not stand in for an empty project id on the command line.
+	if !flagTyped && !hasArg && cmdData.Params.OnCommandLine(ProjectArgName) && cmdData.Params.GetString(ProjectArgName) == "" {
+		return errors.New(i18n.T(i18n.ErrorEmptyProjectId))
+	}
 
 	// A non-empty --service-id flag beats the argument, and the argument beats a service id from an env or a config file.
 	// If both the flag and the argument are non-empty, they must name the same service.
