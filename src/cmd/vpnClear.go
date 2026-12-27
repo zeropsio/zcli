@@ -22,7 +22,7 @@ import (
 func vpnClearCmd() *cmdBuilder.Cmd {
 	return cmdBuilder.NewCmd().
 		Use("clear").
-		Short("Disconnects Zerops VPN, removes registered public key from the project via API and deletes locally stored wg key.").
+		Short("Disconnects the project and removes its VPN keys from Zerops and from this computer. Other projects stay connected.").
 		ScopeLevel(cmdBuilder.ScopeProject()).
 		Arg(cmdBuilder.ProjectArgName, cmdBuilder.OptionalArg()).
 		HelpFlag("Help for the 'vpn clear' command.").
