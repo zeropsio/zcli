@@ -117,3 +117,14 @@ func TestPrompt_WithCursorPositionInitial(t *testing.T) {
 		assert.Equal(t, 0, cur)
 	})
 }
+
+// On SIGTERM bubbletea ends the program with tea.QuitMsg, so the cursor is no answer.
+func TestPrompt_SigtermIsNoAnswer(t *testing.T) {
+	root := NewRoot(t.Context(), "Delete?", []string{"NO", "YES"}, WithCursorPosition(1))
+	tm := teatest.NewTestModel(t, root, teatest.WithInitialTermSize(testTermWidth, testTermHeight))
+	tm.Send(tea.QuitMsg{})
+	tm.WaitFinished(t, teatest.WithFinalTimeout(2*time.Second))
+
+	_, err := GetChoiceCursor(tm.FinalModel(t))
+	require.ErrorIs(t, err, tea.ErrProgramKilled)
+}

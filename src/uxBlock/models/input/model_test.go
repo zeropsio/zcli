@@ -96,3 +96,15 @@ func TestInput_LabelRendered(t *testing.T) {
 	tm.Send(tea.KeyMsg{Type: tea.KeyEsc})
 	tm.WaitFinished(t, teatest.WithFinalTimeout(2*time.Second))
 }
+
+// On SIGTERM bubbletea ends the program with tea.QuitMsg, so a partly typed value is not submitted.
+func TestInput_SigtermSubmitsNothing(t *testing.T) {
+	root := newInput(t)
+	tm := teatest.NewTestModel(t, root, teatest.WithInitialTermSize(testTermWidth, testTermHeight))
+	tm.Type("partial")
+	tm.Send(tea.QuitMsg{})
+	tm.WaitFinished(t, teatest.WithFinalTimeout(2*time.Second))
+
+	_, err := GetValueFunc(tm.FinalModel(t))
+	require.ErrorIs(t, err, tea.ErrProgramKilled)
+}

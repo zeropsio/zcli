@@ -246,3 +246,20 @@ func TestSelector_LabelAppearsInOutput(t *testing.T) {
 	tm.Send(tea.KeyMsg{Type: tea.KeyEsc})
 	tm.WaitFinished(t, teatest.WithFinalTimeout(2*time.Second))
 }
+
+// On SIGTERM bubbletea ends the program with tea.QuitMsg, and the selector has no row selected.
+func TestSelector_SigtermSelectsNothing(t *testing.T) {
+	for _, root := range []*RootModel{newSelectorWithRows(t, "alpha", "beta"), newMultiSelectorWithRows(t, "alpha", "beta")} {
+		tm := teatest.NewTestModel(t, root, teatest.WithInitialTermSize(testTermWidth, testTermHeight))
+		tm.Send(tea.QuitMsg{})
+		tm.WaitFinished(t, teatest.WithFinalTimeout(2*time.Second))
+
+		if root.IsMultiSelect() {
+			_, err := GetMultipleSelectedFunc(tm.FinalModel(t))
+			require.ErrorIs(t, err, tea.ErrProgramKilled)
+		} else {
+			_, err := GetOneSelectedFunc(tm.FinalModel(t))
+			require.ErrorIs(t, err, tea.ErrProgramKilled)
+		}
+	}
+}

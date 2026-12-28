@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `vpn clear` of one project no longer disconnects the VPN of another project, if zcli can tell which project is connected
+- on Windows, `vpn up` connects also if the path of the config has a space, for example in the user name
+- SIGTERM while zcli shows a list or a question ends zcli with an error, instead of a panic or the preselected answer
+
 ## [v1.1.6] - 2026-12-27
 
 ### Changed

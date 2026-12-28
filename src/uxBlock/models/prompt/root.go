@@ -29,7 +29,11 @@ func NewRoot(ctx context.Context, message string, choices []string, opts ...Opti
 	}
 }
 
+// Err is also an error if the program ended before an answer, which bubbletea does on SIGTERM.
 func (r *RootModel) Err() error {
+	if r.err == nil && !r.quit {
+		return tea.ErrProgramKilled
+	}
 	return r.err
 }
 
